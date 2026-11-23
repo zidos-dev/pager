@@ -282,6 +282,44 @@ class RequestTests(Base):
             msg = entry_msg("a2", None, action={"action": "file_edit", "path": "/w/a.py", "changes": changes})
             self.assertIsNone(vk_runner.Runner.match({"p": msg["JsonPatch"][0]["value"]["content"]}, "a2"), changes)
 
+    def test_diff_header_of_this_file_is_not_counted_in_the_card(self):
+        body = lambda p: vk_runner.Runner.diff_body(p, HDR + HUNK)
+        wt = "/var/tmp/vibe-kanban/worktrees/4f1b-zp-accept6/accept-repo6/notes.txt"
+        HDR = "diff --git a/%s b/%s\n--- a/%s\n+++ b/%s\n" % (wt, wt, wt, wt)
+        HUNK = "@@ -1 +1 @@\n-status: draft\n+status: done\n"
+        self.assertEqual(body("notes.txt"), (wt, HUNK))
+        self.assertEqual(body(wt), (wt, HUNK))
+        msg = entry_msg("a2", None, action={"action": "file_edit", "path": "notes.txt", "changes": [{"action": "edit", "unified_diff": HDR + HUNK}]})
+        self.assertEqual(vk_runner.Runner.match({"p": msg["JsonPatch"][0]["value"]["content"]}, "a2")[1], {"file_path": wt, "diff": HUNK})
+
+    def test_diff_header_stays_when_it_is_not_plainly_this_file(self):
+        hunk = "@@ -1 +1 @@\n-a\n+b\n"
+        head = lambda x, y: "diff --git a/%s b/%s\n--- a/%s\n+++ b/%s\n" % (x, y, x, y)
+        for path, diff in (("a.py", head("/w/other.py", "/w/other.py") + hunk),  # another file
+                           ("a.py", head("/w/a.py", "/w/b.py") + hunk),  # renamed
+                           ("a.py", head("/w/xa.py", "/w/xa.py") + hunk),  # only a name suffix
+                           ("/w/a.py", head("/evil/w/a.py", "/evil/w/a.py") + hunk),  # absolute path must be equal
+                           ("/", head("", "") + hunk),
+                           ("a.py", "diff --git a//w/a.py b//w/a.py\nindex 1..2 100644\n--- a//w/a.py\n+++ b//w/a.py\n" + hunk),
+                           ("a.py", head("/w/a.py", "/w/a.py") + hunk + head("/w/z.py", "/w/z.py") + hunk),  # second file
+                           ("a.py", "diff --git a//w/a.py b//w/a.py\nnew file mode 100644\n--- a//w/a.py\n+++ b//w/a.py\n" + hunk),
+                           ("a.py", "-a\n+b")):
+            self.assertEqual(vk_runner.Runner.diff_body(path, diff), (path, diff))
+
+    def test_two_edits_in_one_request_keep_their_headers(self):
+        hunk = "@@ -1 +1 @@\n-a\n+b\n"
+        head = lambda x: "diff --git a/%s b/%s\n--- a/%s\n+++ b/%s\n" % (x, x, x, x)
+        one, two = head("/w/mod.rs") + hunk, head("/w/sub/mod.rs") + hunk
+        text = vk_runner.Runner.changes_text([{"action": "edit", "unified_diff": one}, {"action": "edit", "unified_diff": two}], "mod.rs")
+        self.assertEqual(text, ("mod.rs", one + "\n" + two))
+
+    def test_same_file_name_in_another_directory_is_shown_with_its_full_path(self):
+        hunk = "@@ -1 +1 @@\n-a\n+b\n"
+        x = "/wt/sub/mod.rs"
+        diff = "diff --git a/%s b/%s\n--- a/%s\n+++ b/%s\n%s" % (x, x, x, x, hunk)
+        msg = entry_msg("a2", None, action={"action": "file_edit", "path": "mod.rs", "changes": [{"action": "edit", "unified_diff": diff}]})
+        self.assertEqual(vk_runner.Runner.match({"p": msg["JsonPatch"][0]["value"]["content"]}, "a2")[1], {"file_path": x, "diff": hunk})
+
     def test_text_longer_than_the_card_is_not_confirmed(self):
         match = vk_runner.Runner.match
         content = lambda **a: {"p": entry_msg("a1", None, action=a)["JsonPatch"][0]["value"]["content"]}

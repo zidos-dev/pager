@@ -487,16 +487,33 @@ class Runner:
                 if a.get("action") == "command_run" and isinstance(a.get("command"), str) and a["command"]:
                     return ("Bash", {"command": a["command"]}) if len(a["command"]) <= CARD_LIMIT else None
                 if a.get("action") == "file_edit" and isinstance(a.get("path"), str) and a["path"]:
-                    diff = Runner.changes_text(a.get("changes"))
-                    fits = len(a["path"]) <= 200 and len(a["path"]) + 1 + len(diff) <= CARD_LIMIT
-                    return ("Edit", {"file_path": a["path"], "diff": diff}) if diff and fits else None
+                    path, diff = Runner.changes_text(a.get("changes"), a["path"])
+                    fits = len(path) <= 200 and len(path) + 1 + len(diff) <= CARD_LIMIT
+                    return ("Edit", {"file_path": path, "diff": diff}) if diff and fits else None
         return None
 
     @staticmethod
-    def changes_text(changes):
-        """What a file edit will do, as text; "" when any part is unknown, so it is never allowed unseen."""
+    def diff_body(path, diff):
+        """(path to show, text): the hunks without git's header when it names this file. A relative path may match
+        another directory's file of that name, so the card then shows the full path the header declares."""
+        lines = diff.split("\n")
+        at = next((i for i, l in enumerate(lines) if l.startswith("@@")), -1)
+        if at != 3 or any(l.startswith("diff --git") for l in lines[at:]):
+            return path, diff
+        old, new = lines[1], lines[2]
+        name = old[6:]
+        if not (old.startswith("--- a/") and new == "+++ b/" + name and lines[0] == "diff --git a/%s b/%s" % (name, name)):
+            return path, diff
+        same = name == path or (not path.startswith("/") and name.endswith("/" + path))
+        return (name, "\n".join(lines[at:])) if same else (path, diff)
+
+    @staticmethod
+    def changes_text(changes, path):
+        """(path to show, what the edit will do); the text is "" when any part is unknown, so it is never allowed unseen."""
         if not isinstance(changes, list) or not changes:
-            return ""
+            return path, ""
+        if len(changes) == 1 and isinstance(changes[0], dict) and changes[0].get("action") == "edit" and isinstance(changes[0].get("unified_diff"), str):
+            return Runner.diff_body(path, changes[0]["unified_diff"])
         out = []
         for c in changes:
             kind = c.get("action") if isinstance(c, dict) else None
@@ -506,8 +523,8 @@ class Runner:
             elif key and isinstance(c.get(key), str):
                 out.append("rename to " + c[key] if kind == "rename" else c[key])
             else:
-                return ""
-        return "\n".join(out)
+                return path, ""
+        return path, "\n".join(out)
 
     def close_request(self, aid, decision):
         r = self.reqs.pop(aid, None)
