@@ -1,0 +1,14 @@
+[Unit]
+Description=Zidos Pager: vibe-kanban adapter (permission requests of board agents)
+After=network-online.target
+
+[Service]
+# Personal setup, not installed by the wizard. Set CC_VK_URL=http://127.0.0.1:<board port> in vk.env and the same
+# CC_VK_SOCKET in vk.env and in the bot's env file. Restarting this unit does not touch SDK sessions.
+EnvironmentFile=%h/.config/zidos-pager/vk.env
+ExecStart=/usr/bin/python3 -I -u %h/zidos-pager/vk_runner.py serve
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

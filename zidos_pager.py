@@ -651,6 +651,7 @@ _RU = {
     '⏸ Interrupt': '⏸ Прервать',
     '✅ Allow': '✅ Разрешить',
     '✖ Deny': '✖ Отклонить',
+    '📋 Open the board': '📋 Открыть доску',
     '✔ Allowed': '✔ Разрешено',
     '♾ %s allowed for the session': '♾ %s разрешён для сессии',
     '✖ Denied': '✖ Отклонено',
@@ -856,8 +857,12 @@ class Config:
         self.sdk_mode = "off" if (get("CC_SDK", "auto") or "auto").strip().lower() == "off" else "auto"
         self.sdk_socket = os.path.expanduser((get("CC_SDK_SOCKET") or "").strip()
                                              or os.path.join(home, ".local/state/zidos-pager/sdk.sock"))
+        # vibe-kanban adapter (vk_runner.py): off unless set; group bots never see the owner's board
+        self.vk_socket = "" if self.role == "responder" else os.path.expanduser((get("CC_VK_SOCKET") or "").strip())
+        board = (get("CC_VK_BOARD_URL") or "").strip()
+        self.vk_board_url = board if board.startswith("https://") else ""  # a Telegram button: public https only
         # speech-to-text runner (voice input): auto = on when its socket exists, off = never touch it
-        self.stt_mode = "off" if (get("CC_STT", "auto") or "auto").strip().lower() == "off" else "auto"
+        self.stt_mode ="off" if (get("CC_STT", "auto") or "auto").strip().lower() == "off" else "auto"
         self.stt_socket = os.path.expanduser((get("CC_STT_SOCKET") or "").strip()
                                              or os.path.join(home, ".local/state/zidos-pager/stt.sock"))
         lang_ = (get("CC_STT_LANG") or "").strip().lower()
@@ -3012,13 +3017,14 @@ def sdk_perm_view(req, cwd):
     """A pending SDK permission request in the shape the mini-app gets."""
     tool = str(req.get("tool") or "?")
     head, body = sdk_input_parts(tool, req.get("input"))
-    opts = [{"n": 1, "label": _t("Allow")}]
+    opts = [] if req.get("verified") is False else [{"n": 1, "label": _t("Allow")}]  # board: never allow an unseen command
     if req.get("can_always"):
         opts.append({"n": 2, "label": _t("Always %s in this session") % short(tool, 30)})
-    opts.append({"n": 3, "label": _t("Deny")})
+    if not req.get("board_only"):
+        opts.append({"n": 3, "label": _t("Deny")})
     rule = sdk_runner.perm_suggest(tool, req.get("input"), cwd) if req.get("can_always") else None
     return {"kind": "sdk", "req": str(req.get("req") or ""), "title": tool, "summary": "", "body": body,
-            "path": head, "note": "", "question": "", "options": opts, "selected": 1, "everywhere": rule}
+            "path": head, "note": "", "question": "", "options": opts, "selected": opts[0]["n"] if opts else 0, "everywhere": rule}
 
 
 def perm_markup(sid, perm):
@@ -3395,6 +3401,84 @@ class SdkClient(HerdrClient):
         return r if isinstance(r, dict) else {}
 
 
+class SdkRouter:
+    """The SDK runner plus the board adapter behind the SdkClient interface. One being down never hides the other."""
+
+    def __init__(self, main, vk):
+        self.main, self.vk = main, vk
+        self._main_ids, self._vk_ids, self._down = set(), set(), set()
+        self._lock = threading.Lock()
+
+    def enabled(self):
+        return self.main.enabled() or self.vk.enabled()
+
+    def subscribe(self, *a, **kw):
+        if not self.main.enabled():  # CC_SDK=off stays off with the board on
+            raise HerdrError("unavailable", "no socket")
+        return self.main.subscribe(*a, **kw)
+
+    def note_vk(self, sid):
+        if is_sdk(sid):
+            with self._lock:
+                self._vk_ids.add(sid)
+
+    def _list(self, name, client):
+        """-> (sessions or None when unreachable, the error)."""
+        try:
+            if not client.enabled():
+                raise HerdrError("unavailable", "no socket")
+            items = client.sessions()
+        except HerdrError as e:
+            with self._lock:
+                self._down.add(name)
+            return None, e
+        with self._lock:
+            self._down.discard(name)
+            if name == "vk":
+                self._vk_ids.update(x["id"] for x in items)  # kept after the end: a late press must reach the adapter
+            else:
+                self._main_ids = {x["id"] for x in items}
+        return items, None
+
+    def sessions(self):
+        main, err = self._list("main", self.main)
+        vk, err2 = self._list("vk", self.vk)
+        if main is None and vk is None:
+            raise err
+        taken = {x["id"] for x in main or []}
+        return (main or []) + [x for x in vk or [] if x["id"] not in taken]
+
+    def unreachable(self, rec):
+        """The backend of this card did not answer the last list, so a missing request says nothing about it."""
+        with self._lock:
+            return ("vk" if "verified" in rec else "main") in self._down  # only board requests carry `verified`
+
+    def _is_vk(self, sid):
+        with self._lock:
+            if sid in self._main_ids:
+                return False
+            if sid in self._vk_ids:
+                return True
+        if sid in {x["id"] for x in self._list("main", self.main)[0] or []}:  # first: a hung adapter must not delay SDK calls
+            return False
+        self._list("vk", self.vk)
+        with self._lock:
+            return sid in self._vk_ids
+
+    def call(self, method, params=None, timeout=2.0):
+        if method == "session.list":
+            return {"sessions": self.sessions()}
+        sid = (params or {}).get("id")
+        client = self.vk if is_sdk(sid) and self._is_vk(sid) else self.main
+        if client is self.main and not client.enabled():
+            raise HerdrError("unavailable", "no socket")
+        return client.call(method, params, timeout)
+
+    def get(self, sid):
+        r = self.call("session.get", {"id": sid}).get("session")
+        return r if isinstance(r, dict) else {}
+
+
 class SttClient(HerdrClient):
     """The speech-to-text runner socket (docs/stt-protocol.md): same framing, one request per connection."""
 
@@ -3453,7 +3537,7 @@ def sdk_session_dict(x):
             "pid": None, "busy": None, "name_source": "sdk", "task": raw,
             "kind": "sdk", "source": "sdk", "sdk_state": st, "cost_usd": cost, "budget_usd": budget,
             "pending": pend, "always": [str(t) for t in (x.get("always") or []) if isinstance(t, str)],
-            "auto": (x.get("auto") or [])[-20:]}
+            "auto": (x.get("auto") or [])[-20:], "vk": x.get("vk") is True}
 
 
 def usd(v):
@@ -3472,6 +3556,8 @@ def sdk_cost_line(s):
 def sdk_action_rows(s):
     """Extra buttons of an SDK session by its raw state: raise the budget, continue, interrupt."""
     sid, st = s["id"], s.get("sdk_state")
+    if s.get("vk"):  # the board adapter only answers permission requests
+        return []
     if st == "budget":
         return [[{"text": _t("+1 $ and continue"), "callback_data": "sdb:" + sid}]]
     if st in SDK_BUTTON_STATES["sdc"]:
@@ -3497,6 +3583,9 @@ def sdk_input_parts(tool, inp):
     if path and tool == "Write" and "content" in inp:
         head = _cut(path, 200)
         return head, _cut(inp["content"], n - len(head) - 1)
+    if path and tool == "Edit" and isinstance(inp.get("diff"), str):  # a board agent's edit
+        head = _cut(path, 200)
+        return head, _cut(inp["diff"], n - len(head) - 1)
     if path and tool == "Edit" and "old_string" in inp:
         head = _cut(path, 200)
         half = max(20, (n - len(head) - 6) // 2)
@@ -5240,6 +5329,9 @@ class Bot:
         self.tmux = tmux or Tmux(cfg.claude_bin, runner)
         self.tmux.herdr = HerdrClient(cfg.herdr_socket, cfg.herdr_mode)
         self.tmux.sdk = SdkClient(cfg.sdk_socket, cfg.sdk_mode)
+        if cfg.vk_socket:
+            self.tmux.sdk = SdkRouter(self.tmux.sdk, SdkClient(cfg.vk_socket, "auto"))
+        self._sdk_ev_lock = threading.RLock()  # the runner and the board adapter have one event thread each
         self.tmux.perms = perms_path(cfg)
         self._sdk_logged = 0.0
         self._sdk_ready = (0.0, False)  # (checked at, runner alive and has a key)
@@ -7206,13 +7298,16 @@ class Bot:
     def sdk_perm_markup(self, chat, rec):
         def b(text, action):
             return {"text": text, "callback_data": "pr:" + self.qkey(chat, rec["sid"], rec["req"], action)}
-        rows = [[b(_t("✅ Allow"), "allow")]]
+        link = [[{"text": _t("📋 Open the board"), "url": self.cfg.vk_board_url}]] if self.cfg.vk_board_url else []
+        if rec.get("board_only"):  # a question of a board agent: answered on the board
+            return {"inline_keyboard": link}
+        rows = [] if rec.get("verified") is False else [[b(_t("✅ Allow"), "allow")]]  # never allow an unseen command
         if rec.get("can_always"):
             rows.append([b(_t("♾ Always %s in this session") % short(rec["tool"], 30), "always")])
             if rec.get("rule"):
                 rows.append([b(_t("♾ Everywhere: %s") % short(rec["rule"], 40), "everywhere")])
         rows.append([b(_t("✖ Deny"), "deny")])
-        return {"inline_keyboard": rows}
+        return {"inline_keyboard": rows + (link if rec.get("verified") is False else [])}
 
     def sdk_show_perm(self, sid, req, skip=()):
         """A permission request goes to the chats that track the session; the store keeps what was shown."""
@@ -7223,20 +7318,23 @@ class Bot:
         perms = self.sdk_perms()
         for chat in sorted(self.cfg.allowed):
             key = "%s:%s" % (chat, req["req"])
-            if chat in skip or key in perms:
+            if chat in skip or (key in perms and not (perms[key].get("closed") and "verified" in req)):
                 continue  # a permission request blocks the work: shown whether or not the session is subscribed to
             rec = {"chat": chat, "sid": sid, "req": str(req["req"]), "tool": str(req.get("tool") or "?"),
                    "desc": sdk_input_text(req.get("tool"), req.get("input")), "can_always": bool(req.get("can_always")),
                    "name": short(self.session_name(sid), 60), "mid": None, "closed": False,
                    "rule": sdk_perm_view(req, self.sdk_perm_cwd(sid))["everywhere"]}
-            html = "<b>%s</b>\n%s" % (esc(self.sdk_perm_head(rec)), sdk_perm_html(req.get("tool"), req.get("input")))
+            if "verified" in req:  # only the board adapter sets these
+                rec.update(verified=req["verified"] is True, board_only=req.get("board_only") is True)
+            html ="<b>%s</b>\n%s" % (esc(self.sdk_perm_head(rec)), sdk_perm_html(req.get("tool"), req.get("input")))
             plain = self.sdk_perm_head(rec) + "\n" + rec["desc"]
             if self.topics_enabled:
                 self.ensure_topic(chat, sid, perm_only=not self.tracked_c(self.store.chat(chat), sid))
             self.touch_topic(chat, sid)
             markup = self.sdk_perm_markup(chat, rec)
+            markup = markup if markup["inline_keyboard"] else None
             r = None
-            if self.cfg.perm_widget:
+            if self.cfg.perm_widget and "verified" not in rec:  # board requests: the widget cuts what the owner approves
                 cd = self.perm_card_data(chat, sid, "%s:%s" % (sid, rec["req"]), rec["tool"], rec["desc"])
                 r = self.perm_widget_send(chat, sid, self.sdk_perm_head(rec), cd, markup)
                 if r is not None:
@@ -7351,6 +7449,8 @@ class Bot:
                     pending[(x["id"], str(r["req"]))] = r
         for rec in list(self.sdk_perms().values()):
             if not rec.get("closed") and (rec["sid"], rec["req"]) not in pending:
+                if getattr(self.sdk, "unreachable", lambda _: False)(rec):
+                    continue
                 self.sdk_end_perm(rec, _t("Already decided"))
         for (sid, _), r in pending.items():
             try:
@@ -8242,7 +8342,7 @@ class Bot:
         data = ev.get("data") if isinstance(ev.get("data"), dict) else {}
         if name == "request.opened":
             sid, req = str(data.get("id") or ""), data.get("request")
-            if sid == (self.store.data.get("responder") or {}).get("sid") and isinstance(req, dict):
+            if sid == (self.store.data.get("responder") or {}).get("sid") and isinstance(req, dict) and "verified" not in req:
                 if self.responder_auto(sid, req):
                     return
                 self.responder_waits(req)
@@ -8295,10 +8395,45 @@ class Bot:
 
     def sdk_watch_once(self):
         """One subscription; ends when the runner closes the connection (the caller resubscribes)."""
-        for ev in self.sdk.subscribe(None, self.stop_event, on_start=self.sdk_reconcile):
-            self.sdk_on_event(ev)
+        for ev in self.sdk.subscribe(None, self.stop_event, on_start=self.sdk_reconcile_locked):
+            with self._sdk_ev_lock:
+                self.sdk_on_event(ev)
+
+    def sdk_reconcile_locked(self):
+        with self._sdk_ev_lock:
+            self.sdk_reconcile()
+
+    def vk_reconcile(self):
+        # not while the board is down: a reconcile every 5 s would resend cards already delivered by push
+        if self.sdk._list("vk", self.sdk.vk)[0] is None:
+            raise SdkError("unavailable", "the board list is not ready")
+        self.sdk_reconcile_locked()
+        if "vk" in self.sdk._down:  # went down during the reconcile: this one was not complete
+            raise SdkError("unavailable", "the board list is not ready")
+
+    def vk_watch_once(self):
+        router = self.sdk
+        for ev in router.vk.subscribe(None, self.stop_event, on_start=self.vk_reconcile):
+            data = ev.get("data") if isinstance(ev.get("data"), dict) else {}
+            sess = data.get("session") if isinstance(data.get("session"), dict) else {}
+            router.note_vk(data.get("id") or sess.get("id"))
+            with self._sdk_ev_lock:
+                self.sdk_on_event(ev)
+
+    def vk_watch(self):
+        while not self.stop_event.is_set():
+            if self.sdk.vk.enabled():
+                try:
+                    self.vk_watch_once()
+                except SdkError as e:
+                    self.sdk_quiet(e)
+                except Exception as e:
+                    log("board watch error: %s" % type(e).__name__)
+            self.stop_event.wait(5)
 
     def sdk_watch(self):
+        if isinstance(self.sdk, SdkRouter):
+            threading.Thread(target=self.vk_watch, daemon=True).start()
         while not self.stop_event.is_set():
             wait = 5
             if self.sdk_on():
@@ -11645,7 +11780,7 @@ class Bot:
             cur = next((r for r in pend if str(r["req"]) == req), None) if req else None
             if cur is None:
                 return 200, {"ok": False, "code": "closed"}
-        if opt in (2, 4) and not cur.get("can_always"):
+        if (opt in (2, 4) and not cur.get("can_always")) or (opt == 1 and cur.get("verified") is False) or cur.get("board_only"):
             return 400, {"ok": False, "code": "bad", "error": _t("No such option")}
         try:
             rule = sdk_perm_view(cur, self.sdk_perm_cwd(sid))["everywhere"] if opt == 4 else None

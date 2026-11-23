@@ -7527,6 +7527,149 @@ def buttons(markup):
     return [b for row in markup["inline_keyboard"] for b in row]
 
 
+VK_SID = "s-99aabbcc"
+
+
+class SdkRouterTests(unittest.TestCase):
+    def setup(self, verified=True, board_only=False):
+        self.main, self.vkf = FakeSdk(self), FakeSdk(self)
+        self.req = {"req": "r-00112233", "kind": "perm", "tool": "Bash", "can_always": False,
+                    "input": {"command": "ls"} if verified else {}, "verified": verified, "board_only": board_only}
+        self.vkf.sessions = {VK_SID: FakeSdk.session(id=VK_SID, vk=True, state="blocked", pending=[self.req])}
+        e = sdk_env(self, self.main)
+        e.bot.sdk = cc.SdkRouter(cc.SdkClient(self.main.path), cc.SdkClient(self.vkf.path))
+        return e
+
+    def answers(self, fake):
+        return [p for m, p in fake.requests if m == "session.answer"]
+
+    def test_lists_merge_and_one_side_down_keeps_the_other(self):
+        e = self.setup()
+        self.assertEqual({x["id"] for x in e.bot.sdk.sessions()}, {SID, VK_SID})
+        self.vkf.errors["session.list"] = "unavailable"
+        self.assertEqual({x["id"] for x in e.bot.sdk.sessions()}, {SID})
+        self.vkf.errors.clear()
+        self.main.errors["session.list"] = "unavailable"
+        self.assertEqual({x["id"] for x in e.bot.sdk.sessions()}, {VK_SID})
+        self.vkf.errors["session.list"] = "unavailable"
+        with self.assertRaises(cc.HerdrError):
+            e.bot.sdk.sessions()
+
+    def test_answer_goes_to_the_owner_of_the_id(self):
+        e = self.setup()
+        e.bot.sdk.sessions()
+        e.bot.sdk.call("session.answer", {"id": VK_SID, "req": "r-1", "decision": "deny"})
+        e.bot.sdk.call("session.answer", {"id": SID, "req": "r-2", "decision": "deny"})
+        self.assertEqual([p["req"] for p in self.answers(self.vkf)], ["r-1"])
+        self.assertEqual([p["req"] for p in self.answers(self.main)], ["r-2"])
+
+    def test_id_on_both_sides_stays_with_the_sdk_runner(self):
+        e = self.setup()
+        self.vkf.sessions[SID] = FakeSdk.session(vk=True)
+        self.assertEqual([x.get("vk") for x in e.bot.sdk.sessions() if x["id"] == SID], [None])
+        e.bot.sdk.call("session.answer", {"id": SID, "req": "r-3", "decision": "deny"})
+        self.assertEqual(self.answers(self.vkf), [])
+
+    def test_adapter_down_does_not_close_its_card(self):
+        e = self.setup()
+        e.bot.sdk_reconcile()
+        rec = e.bot.sdk_perms()["1:r-00112233"]
+        self.vkf.errors["session.list"] = "unavailable"
+        e.bot.sdk_reconcile()
+        self.assertFalse(rec["closed"])
+        self.vkf.errors.clear()
+        self.vkf.sessions[VK_SID]["pending"] = []
+        e.bot.sdk_reconcile()
+        self.assertTrue(rec["closed"])
+
+    def test_unseen_command_has_no_allow_button(self):
+        e = self.setup(verified=False)
+        e.bot.sdk_reconcile()
+        rec = e.bot.sdk_perms()["1:r-00112233"]
+        self.assertEqual([b["text"] for b in buttons(e.bot.sdk_perm_markup(1, rec))], [cc._t("✖ Deny")])
+
+    def test_board_question_has_no_buttons(self):
+        e = self.setup(verified=False, board_only=True)
+        e.bot.sdk_reconcile()
+        self.assertEqual(buttons(e.bot.sdk_perm_markup(1, e.bot.sdk_perms()["1:r-00112233"])), [])
+
+    def test_board_session_has_no_action_buttons(self):
+        self.assertEqual(cc.sdk_action_rows(cc.sdk_session_dict(FakeSdk.session(id=VK_SID, vk=True))), [])
+
+    def test_board_request_is_never_auto_allowed(self):
+        e = self.setup()
+        e.bot.sdk.sessions()
+        e.bot.store.data["responder"] = {"sid": VK_SID}  # even if a board id ever landed in the responder slot
+        with mock.patch.object(e.bot, "responder_auto", side_effect=AssertionError("auto-allow")):
+            e.bot.sdk_on_event({"event": "request.opened", "data": {"id": VK_SID, "request": self.req}})
+        self.assertEqual(self.answers(self.vkf), [])
+
+    def test_mini_app_gets_no_allow_for_an_unseen_command(self):
+        view = cc.sdk_perm_view({"req": "r-1", "tool": "Bash", "input": {}, "verified": False}, "/w")
+        self.assertEqual([o["n"] for o in view["options"]], [3])
+        view = cc.sdk_perm_view({"req": "r-1", "tool": "Bash", "input": {}, "verified": False, "board_only": True}, "/w")
+        self.assertEqual(view["options"], [])
+
+    def test_group_bot_ignores_the_board_socket(self):
+        e = Env(self)
+        env = {"HOME": e.tmp.name, "CC_VK_SOCKET": "/x/vk.sock"}
+        path = os.path.join(e.tmp.name, "env")
+        self.assertEqual(cc.Config(env_path=path, environ=env).vk_socket, "/x/vk.sock")
+        self.assertEqual(cc.Config(env_path=path, environ=dict(env, CC_ROLE="responder")).vk_socket, "")
+        self.assertEqual(cc.Config(env_path=path, environ=dict(env, CC_ROLE=" Responder ")).vk_socket, "")
+
+    def test_board_down_does_not_keep_a_closed_sdk_card(self):
+        e = self.setup()
+        self.main.sessions[SID]["pending"] = [perm_req()]
+        e.bot.sdk_reconcile()
+        rec = e.bot.sdk_perms()["1:r-00000001"]
+        self.vkf.errors["session.list"] = "unavailable"
+        del self.main.sessions[SID]  # the SDK runner restarted: its session is gone from a list that did answer
+        e.bot.sdk_reconcile()
+        self.assertTrue(rec["closed"])
+
+    def test_reconcile_is_repeated_while_the_adapter_settles(self):
+        e = self.setup()
+        self.vkf.errors["session.list"] = "unavailable"
+        with mock.patch.object(e.bot, "sdk_reconcile", side_effect=AssertionError("resends delivered cards")):
+            with self.assertRaises(cc.SdkError):
+                e.bot.vk_reconcile()
+        self.vkf.errors.clear()
+        e.bot.vk_reconcile()
+        self.assertIn("1:r-00112233", e.bot.sdk_perms())
+
+    def test_sdk_off_stays_off_with_the_board_on(self):
+        self.setup()
+        router = cc.SdkRouter(cc.SdkClient(self.main.path, "off"), cc.SdkClient(self.vkf.path))
+        with self.assertRaises(cc.HerdrError):
+            router.subscribe(None)
+        with self.assertRaises(cc.HerdrError):
+            router.call("session.answer", {"id": SID, "req": "r-1", "decision": "deny"})
+        self.assertEqual(self.answers(self.main), [])
+        self.assertEqual([x["id"] for x in router.sessions()], [VK_SID])
+
+    def test_board_request_never_goes_to_the_widget(self):
+        e = self.setup()
+        e.bot.cfg.perm_widget = True
+        with mock.patch.object(e.bot, "perm_widget_send", side_effect=AssertionError("widget")):
+            e.bot.sdk_reconcile()
+        self.assertIn("1:r-00112233", e.bot.sdk_perms())
+
+    def test_adapter_card_limit_is_the_real_cut(self):
+        import vk_runner
+        n = cc.SDK_INPUT_LIMIT
+        self.assertEqual(vk_runner.CARD_LIMIT, n)
+        self.assertEqual(cc.sdk_input_parts("Bash", {"command": "x" * n})[1], "x" * n)
+        path = "/" + "p" * 199
+        diff = "d" * (n - len(path) - 1)
+        self.assertEqual(cc.sdk_input_parts("Edit", {"file_path": path, "diff": diff}), (path, diff))
+
+    def test_board_edit_card_shows_the_change(self):
+        html = cc.sdk_perm_html("Edit", {"file_path": "/w/a.py", "diff": "-old\n+new"})
+        self.assertIn("/w/a.py", html)
+        self.assertIn("+new", html)
+
+
 class StartingIsNotWaitingTests(unittest.TestCase):
     def test_booting_session_is_not_waiting_and_later_wait_still_notifies(self):
         boot = {"id": "a", "state": "blocked", "detail": "starting…"}
