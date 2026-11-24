@@ -113,7 +113,7 @@
   }
   function retarget(animate){
     if(!cap||dragging) return;
-    var s=selItem(); if(!s){ind.style.opacity="0";return;}
+    var s=selItem(); if(!s){ind.style.opacity="0";items().forEach(function(i){i.classList.remove("lf-on");});return;}  // поиск: подложки нет — и тёмного текста «выбранного» тоже (скрин 24.11 20:53)
     var l=s.offsetLeft, r=l+s.offsetWidth;
     if(!cap.offsetWidth) return;                       // скрыта/без раскладки
     ind.style.opacity="1";
@@ -121,7 +121,7 @@
       if(rm&&ready&&(Math.abs(edge.L.x-l)>.5||Math.abs(edge.R.x-r)>.5)) ind.animate([{opacity:0},{opacity:1}],{duration:120,easing:"linear"});
       edge.L.x=edge.L.t=l; edge.R.x=edge.R.t=r; edge.L.v=edge.R.v=0; paint(); ready=true; return;
     }
-    if(l===edge.L.t&&r===edge.R.t) return;
+    if(l===edge.L.t&&r===edge.R.t){if(!raf)paint();return;}  // после поиска цель та же, но подсветку текста вернуть
     var right=(l+r)/2>(edge.L.t+edge.R.t)/2;
     // ведущий край — быстрый, хвост — медленнее
     edge.R.r=right?RESP_FAST:RESP_SLOW; edge.L.r=right?RESP_SLOW:RESP_FAST;
@@ -206,7 +206,7 @@
   /* ---------- видимость капсулы по экрану ---------- */
   function syncAway(){
     if(!cap) return;
-    var list=$("list-screen"), away=de.classList.contains("locked")||!list||list.hidden||(function(){var g=$("gate-screen");return g&&!g.hidden;})();
+    var list=$("list-screen"), q=$("q-row"), away=de.classList.contains("locked")||!list||list.hidden||(q&&!q.hidden)||(function(){var g=$("gate-screen");return g&&!g.hidden;})();  // в поиске фильтр не действует, а на iPhone капсула над клавиатурой ложилась на карточки
     cap.classList.toggle("lf-away",!!away);
     if(away&&dragging){dragging=null;cap.classList.remove("lf-drag","lf-hold");}
     if(!away) retarget(false);
@@ -231,7 +231,7 @@
     // вход снизу при переключении на лету; при загрузке — без выезда
     if(!initial){cap.classList.add("lf-away");void cap.offsetWidth;syncAway();}
     var stateMo=new MutationObserver(syncAway); stateMo.observe(de,{attributes:true,attributeFilter:["class"]});
-    ["list-screen","gate-screen"].forEach(function(id){var el=$(id);if(el)stateMo.observe(el,{attributes:true,attributeFilter:["hidden","data-perm-busy"]});});
+    ["list-screen","gate-screen","q-row"].forEach(function(id){var el=$(id);if(el)stateMo.observe(el,{attributes:true,attributeFilter:["hidden","data-perm-busy"]});});
     cap._stateMo=stateMo;
   }
   enable(document.readyState!=="complete");
