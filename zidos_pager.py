@@ -7515,7 +7515,8 @@ class Bot:
                 (m.get("reply_to_message"), "r"), (m.get("external_reply"), "x")) if r and str(((r.get("from") or {}).get("username")) or "").lower() != me.lower()]
             if self.chat_media_att(x[0])[0]]
         rec = {"mid": m.get("message_id"), "q": q, "who": who, "ctx": self.reply_context(m), "re_bot": self.reply_to_bot(m),
-               "from": (m.get("from") or {}).get("id")}
+               "from": (m.get("from") or {}).get("id"),
+               "thread": m.get("message_thread_id") if m.get("is_topic_message") else None}
         now = self.clock()
         with self._resp_lock:
             if not self.responder_slot(now):
@@ -8280,6 +8281,7 @@ class Bot:
         # links as «text (url)»: a chat answer never hides where a link goes
         shown = re.sub(r"\[([^\]\n]+)\]\((https?://[^)\s]+)\)", r"\1 (\2)", out)
         sent_rich = False
+        thread = rec.get("thread")
         if self.cfg.group_rich and not rec.get("mid"):
             shown = btn_text(shown, False)  # no message to hang the buttons on
         if self.cfg.group_rich and len(shown) <= 30000 and (
@@ -8291,7 +8293,8 @@ class Bot:
                 res = self.tg_chat._notify(self.cfg.responder_chat, self.tg_chat.call("sendRichMessage", {
                     "chat_id": self.cfg.responder_chat,
                     "rich_message": {"markdown": body}, **({"reply_parameters": {
-                        "message_id": rec["mid"], "allow_sending_without_reply": True}} if rec.get("mid") else {})}), None)
+                        "message_id": rec["mid"], "allow_sending_without_reply": True}} if rec.get("mid") else {}),
+                    **({"message_thread_id": thread} if thread else {})}), thread)
                 sent_rich = True
                 if opts and isinstance(res, dict) and res.get("message_id"):
                     with self._resp_lock:
@@ -8306,20 +8309,21 @@ class Bot:
         if not sent_rich:
             try:
                 self.tg_chat.send_md(self.cfg.responder_chat, btn_text(shown) if self.cfg.group_rich else shown,
-                                     reply_to=rec["mid"])
+                                     reply_to=rec["mid"], thread=thread)
             except TGError as e:
                 log("responder reply failed: %s" % e)
         for path in files:
             name = os.path.basename(path)
             try:
                 with open(path, "rb") as f:
-                    self.tg_chat.send_document(self.cfg.responder_chat, name, f.read())
+                    self.tg_chat.send_document(self.cfg.responder_chat, name, f.read(), thread=thread)
                 self.chat_tail_add(self.chat_name(), _t("[file %s sent]") % name)
             except (TGError, OSError) as e:
                 log("responder file failed: %s" % type(e).__name__)
                 self.chat_tail_add(self.chat_name(), _t("[file %s was not sent]") % name)
                 try:
-                    self.tg_chat.send(self.cfg.responder_chat, _t("The file %s was not sent.") % name, reply_to=rec["mid"])
+                    self.tg_chat.send(self.cfg.responder_chat, _t("The file %s was not sent.") % name,
+                                      reply_to=rec["mid"], thread=thread)
                 except TGError as e2:
                     log("responder reply failed: %s" % e2)
         if owner:

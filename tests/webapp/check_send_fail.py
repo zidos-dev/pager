@@ -55,6 +55,42 @@ try:
         check(val(p) == "", f"{tag} field empty after retry", val(p))
         check(not errs, f"{tag} no page errors", errs)
         b.close()
+      # TG-4 p.3 (a): the failed send in A, the user leaves for B and comes back: retry = one key, one message in A, nothing in B, no leak into B's field
+      B = "b2d4f6a8"
+      def reqs(): return [json.loads(l) for l in log.read_text().splitlines() if "sid" in l]
+      def keys_of(sid): return [json.loads(r["body"]).get("key") for r in reqs() if r["sid"] == sid and T in r["body"]]
+      def loss_page(mode):
+        log.write_text(""); b = getattr(pw, eng).launch(); ctx = b.new_context(viewport={"width": 393, "height": 659}, is_mobile=True, has_touch=True)
+        p = ctx.new_page(); errs = []; p.on("pageerror", lambda e: errs.append(str(e))); p.goto(U + f"/app/#s={A}"); p.wait_for_timeout(1800)
+        if mode == "abort": p.evaluate("()=>{window.__f=fetch;window.fetch=(u,o)=>/\\/send$/.test(u)?Promise.reject(new TypeError('offline')):window.__f(u,o)}")
+        else: p.evaluate("()=>{window.__f=fetch;window.fetch=(u,o)=>/\\/send$/.test(u)?window.__f(u,o).then(()=>{throw new TypeError('reply lost')}):window.__f(u,o)}")
+        p.fill("#s-text", T); p.click("#s-send"); p.wait_for_timeout(700); return b, ctx, p, errs
+      RETRY = "()=>{const b=document.querySelector('#toast button.ta');if(b)b.click();return !!b}"
+      for mode in ("abort", "lost"):
+        tag = f"{eng}/switch-{mode}"; b, ctx, p, errs = loss_page(mode)
+        p.evaluate("()=>{window.fetch=window.__f}"); n0 = len(keys_of(A))
+        p.evaluate(f"()=>{{location.hash='#s={B}'}}"); p.wait_for_timeout(700)
+        check(val(p) == "", f"{tag} text did not leak into B's field", val(p))
+        p.evaluate(RETRY); p.wait_for_timeout(500)  # the stale toast of A pressed while B is open: must stay silent
+        check(len(keys_of(A)) == n0 and not keys_of(B), f"{tag} Retry pressed inside B sends nothing", (len(keys_of(A)), keys_of(B)))
+        p.evaluate(f"()=>{{location.hash='#s={A}'}}"); p.wait_for_timeout(700)
+        check(val(p) == T, f"{tag} A's draft is back after returning", val(p))
+        p.evaluate(RETRY); p.wait_for_timeout(1500)
+        ka = keys_of(A); expect = 1 if mode == "abort" else 2
+        check(len(ka) == expect and len(set(ka)) == 1 and ka[0] and not keys_of(B), f"{tag} one key in A, none in B", ka)
+        check(val(p) == "", f"{tag} field empty after retry in A", val(p))
+        check(not errs, f"{tag} no page errors", errs); b.close()
+      # (b) two quick real taps on Retry after a lost reply, the first retry still in flight (slow server): one retry, same key
+      tag = f"{eng}/double-tap"; b, ctx, p, errs = loss_page("lost")
+      p.evaluate("()=>{window.fetch=window.__f}"); ctx.add_cookies([{"name": "send_delay", "value": "1", "url": U}])
+      bb = p.locator("#toast button.ta").bounding_box(); x, y = bb["x"] + bb["width"] / 2, bb["y"] + bb["height"] / 2
+      p.mouse.click(x, y); p.mouse.click(x, y); p.wait_for_timeout(2500)
+      ka = keys_of(A)
+      check(len(ka) == 2 and ka[0] == ka[1], f"{tag} exactly one retry, same key (stand does not dedup: the server does, see test_send_key_restart)", ka)
+      check(val(p) == "", f"{tag} field empty", val(p)); check(not errs, f"{tag} no page errors", errs)
+      # (4) no silent retry: after a failure without any tap the page makes no further /send request
+      b.close(); b, ctx, p, errs = loss_page("lost"); p.wait_for_timeout(6000)
+      check(len(keys_of(A)) == 1, f"{eng}/no-tap no automatic retry within 6 s", keys_of(A)); b.close()
 finally:
     srv.terminate(); srv.wait()
 print("FAILS", fails); sys.exit(1 if fails else 0)

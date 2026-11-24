@@ -11582,6 +11582,54 @@ class ChatBotTests(unittest.TestCase):
         self.assertEqual(e.bot.store.data["chat_offset"], 42)
         self.assertNotEqual(e.bot.store.data.get("offset"), 42)  # the console bot's offset is untouched
 
+    def _group_answers(self, e):
+        return [m for m in e.bot.tg_chat.of("sendMessage") if m.get("chat_id") == GROUP]
+
+    def _reply_to(self, m):
+        return m.get("reply_to_message_id") or (m.get("reply_parameters") or {}).get("message_id")
+
+    def _finish(self, e, text="Ответ"):
+        e.bot.sdk_on_event({"event": "turn.result", "data": {"id": "s-aabbccdd", "subtype": "success", "cost_usd": 0.01,
+                                                              "is_error": False, "result": text}})
+
+    def test_group_answer_replies_to_the_mention(self):
+        """TG-4: a mention in an ordinary group (Вело / StatsFlow) is answered once, as a reply to that message."""
+        e, fake = self.env()
+        e.bot.chat_update(gmsg("@sf_chat_bot вопрос", mid=55))
+        self._finish(e)
+        replies = self._group_answers(e)
+        self.assertEqual(len(replies), 1)
+        self.assertEqual(replies[0]["chat_id"], GROUP)
+        self.assertEqual(self._reply_to(replies[0]), 55)
+        self.assertNotIn("message_thread_id", replies[0])
+
+    def test_forum_answer_stays_in_the_topic(self):
+        """TG-4: a mention in a forum topic is answered once in that same topic."""
+        e, fake = self.env()
+        e.bot.chat_update(gmsg("@sf_chat_bot вопрос", mid=55, message_thread_id=77, is_topic_message=True))
+        self._finish(e)
+        replies = self._group_answers(e)
+        self.assertEqual(len(replies), 1)
+        self.assertEqual(self._reply_to(replies[0]), 55)
+        self.assertEqual(replies[0].get("message_thread_id"), 77)
+
+    def test_late_video_in_a_forum_topic_is_answered_there(self):
+        """TG-4: a text mention then a video in the same topic stay one question, answered in that topic."""
+        e, fake, jobs = self.late_env()
+        e.bot.chat_update(gmsg("@sf_chat_bot посмотри", mid=50, message_thread_id=77, is_topic_message=True))
+        e.bot.chat_update(gmsg(None, mid=51, video=self.VIDEO, message_thread_id=77, is_topic_message=True))
+        self.assertEqual(fake.calls("session.start"), [])
+        jobs.pop()()
+        starts = fake.calls("session.start")
+        self.assertEqual(len(starts), 1)
+        self.assertIn("sent right after the question", starts[0]["prompt"])
+        self.assertIn(os.path.join(cc.MEDIA_DIR, "50"), starts[0]["prompt"])
+        self._finish(e)
+        replies = self._group_answers(e)
+        self.assertEqual(len(replies), 1)
+        self.assertEqual(self._reply_to(replies[0]), 50)
+        self.assertEqual(replies[0].get("message_thread_id"), 77)
+
 
 class MissedAndEditedTests(unittest.TestCase):
     """03.11: after a reboot getMe failed, the group bot dropped every mention for 6 h; an edit adding a mention was lost."""
