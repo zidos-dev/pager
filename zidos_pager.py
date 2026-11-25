@@ -13412,19 +13412,59 @@ def relay_autoreply_seen(log_path, to, uid):
     return best
 
 
+def relay_recent_duplicate(old, to):
+    """The newest tail entry addressed to `to` and not older than RELAY_GUARD_AGE, or None.
+
+    Comparison matches relay_autoreply_seen: a leading @ is stripped, case is ignored. An entry that has no "to"
+    inherits relay.json's top-level "to" only when that entry is the last tail item — earlier legacy rows do not."""
+    if not isinstance(old, dict) or not isinstance(old.get("tail"), list) or not old["tail"]:
+        return None
+
+    def norm(name):
+        return str(name or "").lstrip("@").lower()
+
+    now, want, found, tail = time.time(), norm(to), None, old["tail"]
+    last = len(tail) - 1
+    for i, x in enumerate(tail):
+        if not isinstance(x, dict):
+            continue
+        ts = x.get("ts")
+        if not isinstance(ts, (int, float)) or now - ts > RELAY_GUARD_AGE:
+            continue
+        if "to" in x and x.get("to") not in (None, ""):
+            addr = x.get("to")
+        elif i == last:
+            addr = old.get("to")
+        else:
+            continue
+        if norm(addr) == want:
+            found = x
+    return found
+
+
 def relay_main(cfg, argv):
-    """zidos_pager.py relay --to NAME FILE [--reply MID]: a message to the shared chat on the owner's behalf. The
-    addressee is required and mentioned; their id comes from the responder log (they wrote to the bot before).
+    """zidos_pager.py relay --to NAME FILE [--reply MID] [--force]: a message to the shared chat on the owner's behalf.
+    zidos_pager.py relay --to NAME --edit MID FILE: editMessageText on that own relay message (no new message, mids
+    unchanged, tail text updated, ts kept). --reply together with --edit exits 2. --edit of a mid that is not in the
+    relay.json tail exits 2 (only own relay messages are editable).
+    The addressee is required and mentioned; their id comes from the responder log (they wrote to the bot before).
+    Exit 3, unless --force or --edit: the group bot has just answered this addressee, or the tail already has a message
+    to the same addressee not older than RELAY_GUARD_AGE (15 min).
     Answers until --until (ISO, default 3 days) are collected in relay.jsonl, not answered by the responder."""
     import argparse
     ap = argparse.ArgumentParser(prog="zidos_pager.py relay")
     ap.add_argument("--to", required=True)
     ap.add_argument("--reply", type=int)
+    ap.add_argument("--edit", type=int, metavar="MID")
     ap.add_argument("--until")
     ap.add_argument("--bot")
-    ap.add_argument("--force", action="store_true", help="send even if the group bot has just answered the addressee")
+    ap.add_argument("--force", action="store_true",
+                    help="send even if the group bot has just answered the addressee or a relay to them is still fresh")
     ap.add_argument("file")
     a = ap.parse_args(argv)
+    if a.edit is not None and a.reply is not None:
+        print("relay: --reply and --edit cannot be used together", file=sys.stderr)
+        return 2
     if not cfg.responder_token:  # the group bot lives in bots/ (adopted from this env 08.11): relay through it
         root = os.path.join(cfg.home, ".config/zidos-pager/bots")
         try:
@@ -13453,23 +13493,51 @@ def relay_main(cfg, argv):
     if uid is None:
         print("relay: %s has not written to the bot yet, the id is unknown" % a.to, file=sys.stderr)
         return 2
-    if not a.force:  # the group autoreply already answered this addressee: a second message would double the answer
+    path = os.path.join(os.path.dirname(cfg.responder_log), "relay.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            old = json.load(f)
+    except (OSError, ValueError):
+        old = {}
+    if not isinstance(old, dict):
+        old = {}
+    if a.edit is not None:  # --edit skips both guards: it changes a message that is already in the chat
+        tail = old.get("tail") if isinstance(old.get("tail"), list) else []
+        hits = [x for x in tail if isinstance(x, dict) and x.get("mid") == a.edit]
+        if not hits:
+            print("relay: message %s is not in the relay.json tail; only own relay messages are editable"
+                  % a.edit, file=sys.stderr)
+            return 2
+        with open(a.file, encoding="utf-8") as f:
+            text = f.read().strip()
+        tg = TG(cfg.responder_token, cfg.api_base)
+        tg.edit(cfg.responder_chat, a.edit, text, html=relay_html(text, a.to, uid))
+        for x in hits:  # text only: ts stays, and a legacy entry without "to" is not rewritten
+            x["text"] = short(text, 600)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(old, f)
+        print("relay: edited, message %s" % a.edit)
+        return 0
+    if not a.force:  # --force skips both guards; a second message would double the answer
         hit = relay_autoreply_seen(cfg.responder_log, a.to, uid)
         if hit:
             print("relay: бот уже ответил %s в %s на «%s». Не дублируй. Нужно поправить или дополнить ответ бота "
                   "— повтори с --force." % (a.to, time.strftime("%H:%M", time.localtime(hit["ts"])),
                                             str(hit.get("q") or "")[:80]), file=sys.stderr)
             return 3
+        dup = relay_recent_duplicate(old, a.to)
+        if dup:
+            print("relay: %s уже отправлено в %s: «%s». Не дублируй — "
+                  "поправь прошлое: relay --edit %s файл, или отправь новое с --force."
+                  % (a.to, time.strftime("%H:%M", time.localtime(dup["ts"])),
+                     str(dup.get("text") or "")[:80], dup.get("mid")), file=sys.stderr)
+            return 3
     with open(a.file, encoding="utf-8") as f:
         text = f.read().strip()
     tg = TG(cfg.responder_token, cfg.api_base)
     r = tg.send_one(cfg.responder_chat, relay_html(text, a.to, uid), reply_to=a.reply, parse_mode="HTML")
     until = datetime.fromisoformat(a.until).timestamp() if a.until else time.time() + 3 * 86400
-    path = os.path.join(os.path.dirname(cfg.responder_log), "relay.json")
-    old = {}
     try:  # earlier messages still waiting for answers keep being watched
-        with open(path, encoding="utf-8") as f:
-            old = json.load(f)
         mids = (old.get("mids") or []) if time.time() < old.get("until", 0) else []
         until = max(until, old.get("until", 0)) if mids else until
     except (OSError, ValueError, AttributeError):
@@ -13477,7 +13545,7 @@ def relay_main(cfg, argv):
     tail = [x for x in (old.get("tail") if isinstance(old, dict) else None) or [] if isinstance(x, dict)]
     mids.append(r.get("message_id"))  # replies to this message are the answers (not to the one it replies to)
     if r.get("message_id"):  # the group bot puts it into its chat tail: it must not contradict what was said here
-        item = {"mid": r["message_id"], "text": short(text, 600)}
+        item = {"mid": r["message_id"], "text": short(text, 600), "to": a.to}
         if "ts" not in item:  # new items only; an older tail entry without ts is left as it was
             item["ts"] = time.time()
         tail = (tail + [item])[-CHAT_TAIL:]
@@ -13504,7 +13572,7 @@ def main():
         return bots_main(cfg, sys.argv[2:])
     if sys.argv[1:]:  # 25.11: `--help` started a second console bot and the live one got 409 Conflict
         print("usage: zidos_pager.py  (no arguments: the bot)\n"
-              "       zidos_pager.py relay --to NAME FILE [--reply MID] [--force]\n"
+              "       zidos_pager.py relay --to NAME FILE [--reply MID] [--edit MID] [--force]\n"
               "       zidos_pager.py bots ...", file=sys.stderr)
         return 2
     if not cfg.token:
