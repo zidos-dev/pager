@@ -481,7 +481,8 @@
       return;
     }
     /* старт: лист за краем, затем въезд */
-    S.sheet.style.transition="none"; S.sheet.style.transform="translate3d(0,"+hiddenY()+"px,0)"; S.y=hiddenY();
+    S.sheet.style.transition="none"; S.sheet.style.transform=reduce()?"none":"translate3d(0,"+hiddenY()+"px,0)"; S.y=hiddenY();
+    if(reduce()) S.sheet.style.opacity="0";  // reduced motion: the sheet fades in place, no travel
     paintProgress(1,false);
     void S.sheet.offsetHeight;
     clearTimeout(S.showT);
@@ -521,7 +522,7 @@
     S.scrim.style.transition=t; S.scrim.style.opacity=String(clamp(1-p*1.15,0,1));
     var po=clamp((p-.55)/.45,0,1);
     S.pill.style.transition=anim?"opacity 240ms "+tok("--m-fade")+", transform "+(reduce()?120:ms("--m-state-t",302))+"ms "+tok("--m-state"):"none";
-    S.pill.style.opacity=String(po); S.pill.style.transform="translate3d(0,"+(1-po)*14+"px,0)";
+    S.pill.style.opacity=String(po); S.pill.style.transform=reduce()?"none":"translate3d(0,"+(1-po)*14+"px,0)";
   }
   function go(state,anim,quick){
     if(!S.sheet) return;
@@ -529,8 +530,14 @@
     S.state=state; S.root.dataset.state=state;
     var y=state==="open"?0:hiddenY(); S.y=y;
     var dur=reduce()?120:(state==="open"?ms("--m-sheet-t",482):(quick?ms("--m-sheet-out-t",355):ms("--m-sheet-out-t",355)));
-    S.sheet.style.transition=anim?"transform "+dur+"ms "+(reduce()?"linear":tok("--m-sheet")):"none";
-    S.sheet.style.transform="translate3d(0,"+y+"px,0)";
+    if(reduce()){  // only a short fade: no travel (reduced-motion-honest)
+      S.sheet.style.transition=anim?"opacity 120ms linear":"none";
+      S.sheet.style.transform="none"; S.sheet.style.opacity=state==="open"?"1":"0"; S.sheet.style.pointerEvents=state==="open"?"":"none";
+    } else {
+      S.sheet.style.opacity=""; S.sheet.style.pointerEvents="";
+      S.sheet.style.transition=anim?"transform "+dur+"ms "+tok("--m-sheet"):"none";
+      S.sheet.style.transform="translate3d(0,"+y+"px,0)";
+    }
     paintProgress(state==="open"?0:1,anim);
     if(state==="pill") try{ D.activeElement&&S.sheet.contains(D.activeElement)&&D.activeElement.blur(); }catch(e){}
     placePill();

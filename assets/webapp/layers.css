@@ -69,8 +69,8 @@ html #lab-fcap{
   transform:translateY(0);opacity:1;visibility:visible;
   transition:transform var(--m-sheet-t) var(--m-sheet),opacity var(--m-reveal-t) var(--m-fade),visibility 0s;
 }
-html[data-lab-theme="light"] #lab-fcap{--lf-bg:rgba(226,229,236,.84);--glass-edge:inset 0 0 0 1px rgba(255,255,255,.55)}
-html[data-lab-theme="dark"] #lab-fcap{--lf-bg:rgba(44,44,48,.84);--lf-press:rgba(255,255,255,.10);--lf-mute:rgba(242,242,245,.66)}
+html[data-lab-theme="light"] #lab-fcap{--lf-bg:rgba(226,229,236,.92);--glass-edge:inset 0 0 0 1px rgba(255,255,255,.55)}
+html[data-lab-theme="dark"] #lab-fcap{--lf-bg:rgba(44,44,48,.92);--lf-press:rgba(255,255,255,.10);--lf-mute:rgba(242,242,245,.66)}
 html #lab-fcap.lf-away{
   transform:translateY(calc(100% + 40px));opacity:0;visibility:hidden;pointer-events:none;
   transition:transform var(--m-exit-t) var(--m-exit),opacity var(--m-exit-t) var(--m-fade),visibility 0s var(--m-exit-t);
@@ -335,12 +335,12 @@ html .lq.quiet:not([hidden]){display:flex;align-items:center;min-height:44px;mar
 
 /* Шапка — отдельный flex-ряд экрана, за пределами прокрутки #s-body.
    Остаётся внутри #session-screen: существующий clip-path слоёв раскрывает её вместе с экраном. */
-.session-header{position:absolute;left:0;right:0;top:0;z-index:8;padding:4px 12px 8px;background:var(--glass-bar);-webkit-backdrop-filter:var(--glass-fx);backdrop-filter:var(--glass-fx)}
+.session-header{position:absolute;left:0;right:0;top:0;z-index:8;padding:4px 12px 8px;background:var(--glass-bar-dense);-webkit-backdrop-filter:var(--glass-fx);backdrop-filter:var(--glass-fx)}
 .session-header>*{max-width:696px;margin-left:auto;margin-right:auto}
 :root:not(.in-tg) .session-header{padding-top:calc(env(safe-area-inset-top,0px) + 4px)}
 .session-header-row{display:flex;align-items:center;gap:8px;min-height:48px}
 .session-back{flex:none}
-.session-back .back{min-width:44px;justify-content:center;padding:0}  /* только стрелка: название в шапке получает место */
+.session-back .back{min-width:44px;width:44px;justify-content:center;padding:0;border-radius:50%;background:var(--panel);color:var(--ink)}  /* та же нейтральная icon-кнопка, что «⋯» списка */  /* только стрелка: название в шапке получает место */
 .session-back .back svg{margin-left:0}
 .session-back .back span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .session-heading{flex:1;min-width:0}
@@ -348,7 +348,9 @@ html .lq.quiet:not([hidden]){display:flex;align-items:center;min-height:44px;mar
 .session-status{display:flex;align-items:center;gap:6px;min-width:0;color:var(--muted);font-size:13px;line-height:18px}
 .session-status .dot{flex:none;width:7px;height:7px;margin:0}
 .session-status #s-state{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.session-header .more{flex:none;width:44px;height:44px;padding:0;background:transparent;color:var(--link)}
+.session-header .more{flex:none;width:44px;height:44px;padding:0;margin:0;background:var(--panel);color:var(--ink)}
+html.lab-ask-has .session-header{background:var(--canvas)}  /* под листом вопроса ещё плотнее: лента не читается сквозь шапку */
+@media (min-width:1000px){html.lab-ask-has #session-screen .session-header{background:var(--panel)}}
 .session-links{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:4px;padding:0 calc(var(--gut,16px) - 12px)}  /* the header pads 12 for its icon buttons; pills sit on the screen edge */
 .session-links>#s-chain{height:auto;white-space:normal;text-align:left;padding:12px 14px;border-radius:22px}
 .session-links>button{flex:none;max-width:100%;min-width:44px;height:44px;min-height:44px;margin:0;padding:0 12px;border-radius:999px;background:var(--panel);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13.5px;line-height:20px}
@@ -356,4 +358,13 @@ html .lq.quiet:not([hidden]){display:flex;align-items:center;min-height:44px;mar
 @media (min-width:1000px){
   html #lab-fcap{left:calc(12px + var(--gut,16px));right:auto;width:calc(380px - 2 * var(--gut,16px));margin:0}  /* the list column (12 + 380) minus its edge */
   .lab-ask-root{left:404px;right:12px}
+}
+
+/* без прозрачности (prefers-reduced-transparency): плавающие слои плотной заливкой, без blur */
+@media (prefers-reduced-transparency:reduce){
+  :root{--glass-bar:var(--canvas);--glass-bar-dense:var(--canvas);--glass-cap:var(--panel);--glass-fx:none;--glass-blur:none;--glass-bg:var(--panel);--mn-bg:var(--panel);--mn-blur:none}
+  html[data-lab-theme] #lab-fcap{--lf-bg:var(--panel)}
+  html.lab-ask-has .session-header{background:var(--canvas)}
+  @media (min-width:1000px){html.lab-ask-has #session-screen .session-header,#session-screen .session-header{background:var(--panel)}}
+  .mn-back{-webkit-backdrop-filter:none;backdrop-filter:none}
 }
