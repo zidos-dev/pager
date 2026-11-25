@@ -3931,16 +3931,17 @@ class HistoryParseTests(unittest.TestCase):
         self.assertEqual(sent[0][1]["reply_to"], 65)
         self.assertNotEqual(cc.relay_main(cfg, ["--to", "Кто-то", txt]), 0)  # an unknown addressee is never guessed
 
-    def _relay_guard(self, rows, tail=None, extra=()):
+    def _relay_guard(self, rows, tail=None, extra=(), doc=None):
         td = tempfile.TemporaryDirectory()
         self.addCleanup(td.cleanup)
+        self.relay_dir = td.name
         log = os.path.join(td.name, "responder.jsonl")
         if rows is not None:
             with open(log, "w") as f:
                 f.write("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
-        if tail is not None:
+        if doc is not None or tail is not None:
             with open(os.path.join(td.name, "relay.json"), "w") as f:
-                json.dump({"mids": [], "until": 0, "tail": tail}, f)
+                json.dump(doc if doc is not None else {"mids": [], "until": 0, "tail": tail}, f)
         txt = os.path.join(td.name, "t.txt")
         with open(txt, "w") as f:
             f.write("Анна, вопрос")
@@ -3983,6 +3984,164 @@ class HistoryParseTests(unittest.TestCase):
         self.assertEqual(cc.relay_html("Анна, привет! <b>", "Анна", 5),
                          '<a href="tg://user?id=5">Анна</a>, привет! &lt;b&gt;')
         self.assertEqual(cc.relay_html("Вопрос", "Анна", 5), '<a href="tg://user?id=5">Анна</a>\nВопрос')
+
+    def _relay_doc(self, tail, **kw):
+        doc = {"mids": [x.get("mid") for x in tail if isinstance(x, dict)], "until": time.time() + 3600, "tail": tail}
+        doc.update(kw)
+        return doc
+
+    def _read_relay(self):
+        with open(os.path.join(self.relay_dir, "relay.json"), encoding="utf-8") as f:
+            return json.load(f)
+
+    def test_relay_refuses_a_fresh_duplicate_to_the_same_addressee(self):
+        text = "А" * 100
+        doc = self._relay_doc([{"mid": 41, "text": text, "ts": time.time() - 60, "to": "@АННА"}])
+        code, sent, err = self._relay_guard([{"who": "Анна", "from": 5}], doc=doc)
+        self.assertEqual((code, sent), (3, []))
+        self.assertIn("поправь прошлое: relay --edit 41 файл, или отправь новое с --force", err)
+        self.assertIn("«" + "А" * 80 + "»", err)
+        self.assertNotIn("А" * 81, err)
+        self.assertRegex(err, r"\d{2}:\d{2}")
+        self.assertNotIn("бот уже ответил", err)
+        rj = self._read_relay()
+        self.assertEqual(rj["mids"], [41])
+        self.assertEqual(len(rj["tail"]), 1)
+        self.assertEqual(rj["tail"][0]["to"], "@АННА")  # the refusal does not rewrite the stored addressee
+
+    def test_relay_force_sends_despite_both_guards(self):
+        fresh = time.time() - 30
+        doc = self._relay_doc([{"mid": 41, "text": "ранее", "ts": fresh, "to": "@АННА"}])
+        code, sent, _ = self._relay_guard([self._row(age=30)], doc=doc, extra=["--force"])
+        self.assertEqual((code, len(sent)), (0, 1))
+        rj = self._read_relay()
+        self.assertEqual(rj["mids"], [41, 72])
+        self.assertEqual(rj["tail"][0]["to"], "@АННА")
+        self.assertEqual(rj["tail"][1]["to"], "Анна")  # stored as passed to --to
+
+    def test_relay_sends_when_the_duplicate_is_older_than_15_min(self):
+        doc = self._relay_doc([{"mid": 41, "text": "старое", "ts": time.time() - 16 * 60, "to": "Анна"}])
+        code, sent, _ = self._relay_guard([{"who": "Анна", "from": 5}], doc=doc)
+        self.assertEqual((code, len(sent)), (0, 1))
+        self.assertEqual(self._read_relay()["tail"][-1]["to"], "Анна")
+
+    def test_relay_does_not_block_a_different_addressee(self):
+        doc = self._relay_doc([{"mid": 41, "text": "Борису", "ts": time.time() - 30, "to": "@Борис"}])
+        code, sent, _ = self._relay_guard([{"who": "Анна", "from": 5}], doc=doc)
+        self.assertEqual((code, len(sent)), (0, 1))
+
+    def test_relay_legacy_entry_without_to_blocks_only_when_last(self):
+        fresh = time.time() - 45
+        who = [{"who": "Анна", "from": 5}]
+        # the last row has no "to": the file's top-level "to" is the addressee
+        doc = self._relay_doc([{"mid": 7, "text": "старое Анне", "ts": fresh}], **{"to": "@анна"})
+        code, sent, err = self._relay_guard(who, doc=doc)
+        self.assertEqual((code, sent), (3, []))
+        self.assertIn("поправь прошлое: relay --edit 7 файл, или отправь новое с --force", err)
+        # the same legacy row is not last, and the last row names someone else
+        doc = self._relay_doc([
+            {"mid": 7, "text": "старое Анне", "ts": fresh},
+            {"mid": 8, "text": "Борису", "ts": fresh, "to": "Борис"},
+        ], **{"to": "Анна"})
+        code, sent, _ = self._relay_guard(who, doc=doc)
+        self.assertEqual((code, len(sent)), (0, 1))
+        saved = self._read_relay()["tail"][0]
+        self.assertEqual((saved["mid"], saved["text"]), (7, "старое Анне"))
+        self.assertNotIn("to", saved)  # a legacy row that is not last stays without "to"
+        # a non-last row that names the addressee itself still blocks
+        doc = self._relay_doc([
+            {"mid": 7, "text": "Анне", "ts": fresh, "to": "Анна"},
+            {"mid": 8, "text": "Борису", "ts": fresh, "to": "Борис"},
+        ], **{"to": "Кто-то"})
+        code, sent, err = self._relay_guard(who, doc=doc)
+        self.assertEqual((code, sent), (3, []))
+        self.assertIn("relay --edit 7", err)
+        # the last row's own "to" wins over the top-level addressee
+        doc = self._relay_doc([{"mid": 8, "text": "Борису", "ts": fresh, "to": "Борис"}], **{"to": "Анна"})
+        self.assertEqual(self._relay_guard(who, doc=doc)[0], 0)
+        # top-level "to" of someone else does not make a legacy last row ours
+        doc = self._relay_doc([
+            {"mid": 7, "text": "x", "ts": fresh},
+            {"mid": 8, "text": "y", "ts": fresh},
+        ], **{"to": "Борис"})
+        self.assertEqual(self._relay_guard(who, doc=doc)[0], 0)
+
+    def test_relay_new_tail_entry_names_the_addressee(self):
+        code, sent, _ = self._relay_guard([{"who": "Анна", "from": 5}], tail=[{"mid": 3, "text": "раньше"}])
+        self.assertEqual((code, len(sent)), (0, 1))
+        rj = self._read_relay()
+        self.assertEqual(rj["tail"][0], {"mid": 3, "text": "раньше"})
+        self.assertEqual(rj["tail"][1]["to"], "Анна")
+        self.assertEqual(rj["tail"][1]["mid"], 72)
+        self.assertEqual(rj["tail"][1]["text"], "Анна, вопрос")
+
+    def _relay_edit(self, argv, doc, body, rows=None):
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        log = os.path.join(td.name, "responder.jsonl")
+        rows = rows if rows is not None else [
+            {"who": "Анна", "from": 5, "ts": time.time(), "q": "где счёт?", "a": "тут"}]
+        with open(log, "w", encoding="utf-8") as f:
+            f.write("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
+        path = os.path.join(td.name, "relay.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(doc, f)
+        with open(path, encoding="utf-8") as f:
+            before = json.load(f)
+        txt = os.path.join(td.name, "msg.txt")
+        with open(txt, "w", encoding="utf-8") as f:
+            f.write(body)
+        cfg = types.SimpleNamespace(responder_token="T", responder_chat=-1, responder_log=log, api_base="http://x")
+        sent, calls, err = [], [], io.StringIO()
+        with mock.patch.object(cc.TG, "send_one", lambda *a, **k: sent.append(a) or {"message_id": 99}), \
+                mock.patch.object(cc.TG, "call", lambda self, method, params=None, timeout=15:
+                                  calls.append((method, params)) or {"message_id": (params or {}).get("message_id")}), \
+                contextlib.redirect_stderr(err):
+            code = cc.relay_main(cfg, ["--to", "Анна", *argv, txt])
+        with open(path, encoding="utf-8") as f:
+            after = json.load(f)
+        return code, sent, calls, err.getvalue(), before, after
+
+    def test_relay_edit_changes_text_without_sending(self):
+        ts, ts2 = time.time() - 20, time.time() - 10
+        body = "Анна, исправлено <b>"
+        doc = {"mids": [55, 62], "until": 9999999999, "to": "Анна", "tail": [
+            {"mid": 55, "text": "первое", "ts": ts},
+            {"mid": 62, "text": "второе", "ts": ts2, "to": "Анна"},
+        ]}
+        code, sent, calls, err, before, after = self._relay_edit(["--edit", "55"], doc, body)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(sent, [])
+        self.assertEqual(calls, [("editMessageText", {
+            "chat_id": -1, "message_id": 55, "parse_mode": "HTML",
+            "text": cc.relay_html(body, "Анна", 5)})])
+        self.assertEqual(after["mids"], before["mids"])
+        self.assertEqual(after["until"], before["until"])
+        self.assertEqual(after["tail"][0]["text"], body)
+        self.assertEqual(after["tail"][0]["ts"], before["tail"][0]["ts"])
+        self.assertNotIn("to", after["tail"][0])
+        self.assertEqual(after["tail"][1], before["tail"][1])
+        self.assertEqual(len(after["tail"]), 2)
+
+    def test_relay_edit_unknown_mid_exits_2(self):
+        doc = {"mids": [55], "until": 9999999999, "tail": [{"mid": 55, "text": "первое", "ts": time.time()}]}
+        code, sent, calls, err, before, after = self._relay_edit(["--edit", "999"], doc, "Анна, нет")
+        self.assertEqual(code, 2)
+        self.assertEqual(sent, [])
+        self.assertEqual(calls, [])
+        self.assertIn("999", err)
+        self.assertIn("only own relay messages are editable", err)
+        self.assertEqual(after, before)
+
+    def test_relay_edit_with_reply_exits_2(self):
+        doc = {"mids": [55], "until": 9999999999, "tail": [{"mid": 55, "text": "первое", "ts": time.time()}]}
+        code, sent, calls, err, before, after = self._relay_edit(["--edit", "55", "--reply", "10"], doc, "Анна, нет")
+        self.assertEqual(code, 2)
+        self.assertEqual(sent, [])
+        self.assertEqual(calls, [])
+        self.assertIn("--reply", err)
+        self.assertIn("--edit", err)
+        self.assertEqual(after, before)
 
     def test_thinking_summary_stands_in_for_a_reply_the_log_lost(self):
         data = (asst("a1", {"type": "thinking", "thinking": "Проверил **set_model**"}, {"type": "tool_use", "name": "Bash", "input": {}})
