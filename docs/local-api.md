@@ -43,6 +43,29 @@ Each session row includes `id`, `name`, `group` (`wait|work|done|old|archived`),
 `GET /api/session/<id>` returns one row plus its history and the open
 question/permission.
 
+## GET /api/session/<id>/history?before=<uuid>
+
+An older page of the session feed. `before` is the `uuid` of the oldest entry
+you already have (from `GET /api/session/<id>` or a previous page).
+
+- `200 {"history": [...], "more": bool}`: up to 24 entries right before that
+  entry, oldest first; `more` is `true` when older entries may exist (a cheap
+  over-estimate: an empty next page is possible).
+- Unknown `uuid` or no transcript: `{"history": [], "more": false}`.
+
+## POST /api/session/<id>/stop
+
+Stops the session of any kind (tmux: `claude stop <id>`, up to 30 s; SDK: the
+runner stops it). Body is ignored.
+`200 {"ok": bool, "stopped": bool, "error": str|null}`.
+
+## POST /api/session/<id>/rename
+
+Body: `{"name": "..."}`. The name is trimmed and cleaned; a manual name is never
+replaced by an auto-generated one later.
+`200 {"ok": bool, "status": "...", "error": str|null}`; an empty name gives
+`ok: false`, `status: "empty"`.
+
 ## POST /api/session/<id>/send
 
 Body: `{"text": "...", "key": "<idempotency key>"}`.
@@ -73,6 +96,11 @@ Reply is always `200`: `{"ok": bool, "error": str|null, "question": view|null}`.
 `multi`, `review` (all steps done, waiting for `submit`), `options`
 (`label`, `description`, `marked`), `answers`. Errors: no open or already closed
 question (`question: null`), `No such option`, `Empty answer`, `Unknown action`.
+
+There is no polling interval: each call reads the session transcript tail at
+that moment. A question you learned about elsewhere (e.g. the session's state)
+may not be in the transcript yet for a second or two: on `question: null` right
+after a new ask, retry after 1-2 s.
 
 ## POST /api/session/<id>/perm
 
