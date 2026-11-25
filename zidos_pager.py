@@ -4323,6 +4323,7 @@ def asks_change(text):
     """Words of a change request (shortcut: word stems, not intent; a question with «изменения» goes to opus too)."""
     return bool(_CHANGE_RE.search(text or ""))
 CHAT_TAIL = 12  # last chat messages put into every question
+DEV_MARK = " (sent by the developer)"  # a chat-tail line the developer sent through `relay`
 MEDIA_DIR = ".zidos-media"  # a question's pictures and video frames, in the chat clone: every engine reads it (bwrap sees only the clone)
 MEDIA_VIDEO_EXT = (".mp4", ".mov", ".webm", ".mkv", ".m4v", ".gif", ".3gp")  # what ffmpeg may open from a participant's file
 MEDIA_FPS, MEDIA_FRAMES = 2, (4, 24)  # frames of a video per second, at least/at most: 4 over 13 s lost the punch a quiz asked about
@@ -5019,7 +5020,7 @@ def bots_adopt_copy(cfg, slug, me, tg):
         old = json.loads(bots_read(cfg.state_path) or "{}")
     except ValueError:
         old = {}
-    st = {k: old[k] for k in ("groups", "chat_tail", "resp_mids", "backlog", "bl_seq") if k in old}
+    st = {k: old[k] for k in ("groups", "chat_tail", "resp_mids", "backlog", "bl_seq", "relay_tail_mid") if k in old}
     if old.get("chat_offset"):  # the console's getUpdates position on this token: no update is answered twice
         st["offset"] = old["chat_offset"]
     groups = st.setdefault("groups", {})
@@ -7712,6 +7713,22 @@ class Bot:
         del tail[:-CHAT_TAIL]
         self.store.save()
 
+    def relay_tail_sync(self):
+        """Messages sent to the chat through `relay` (a separate process: it lists them in relay.json) join the chat tail
+        before the next message, so the bot never answers blind to what the developer has just said there."""
+        try:
+            with open(os.path.join(os.path.dirname(self.cfg.responder_log), "relay.json"), encoding="utf-8") as f:
+                sent = json.load(f).get("tail") or []
+        except (OSError, ValueError, AttributeError):
+            return
+        seen = self.store.data.get("relay_tail_mid", 0)
+        for x in sent:
+            if isinstance(x, dict) and isinstance(x.get("mid"), int) and x["mid"] > seen and x.get("text"):
+                self.store.data["relay_tail_mid"] = seen = x["mid"]
+                self.chat_tail_add(self.chat_name() + DEV_MARK, x["text"], x["mid"])
+                self.store.data["chat_tail"][-1]["dev"] = True
+                self.store.save()
+
     def reply_to_bot(self, m):
         """The bot's own message a question replies to (not «someone's words»: the owner's reply stays his own)."""
         r = m.get("reply_to_message") or {}
@@ -7857,6 +7874,7 @@ class Bot:
                 return True
             att = self.chat_media_att(m)[0]
             tag = "[%s]" % _t({"video": "video", "image": "picture"}.get((att.get("mime") or "").split("/")[0], "file")) if att else ""
+            self.relay_tail_sync()
             if msg_text(m) or tag:
                 self.chat_tail_add((m.get("from") or {}).get("first_name") or "?", " ".join(
                     x for x in (tag, msg_text(m)) if x), m.get("message_id"))
@@ -7946,9 +7964,13 @@ class Bot:
                 log("responder brief: %s" % type(e).__name__)
         tail = [x for x in self.store.data.get("chat_tail", []) if x.get("mid") is None or x.get("mid") != rec.get("mid")]
         recent = _untrusted("Recent messages in the chat, oldest first (your own answers are «%s»):\n%s" % (self.chat_name(), "\n".join(
-            "%s: %s" % (x["who"], " ".join(x["text"].split())) for x in tail))) if tail else ""
+            "%s: %s" % (x["who"] if x.get("dev") else x["who"].replace(DEV_MARK.strip(), ""), " ".join(x["text"].split()))
+            for x in tail))) if tail else ""
         if rec.get("re_bot"):
             recent += _untrusted("It replies to your earlier answer: «%s»" % rec["re_bot"])
+        if any(x.get("dev") for x in tail):
+            recent += ("Messages «sent by the developer» above are the developer's own word: never contradict them; "
+                       "if unsure about the state of a server, build or release, say you will check with the owner.\n\n")
         act = ("If it asks to change something, say that you can only read and answer, not change anything."
                if self.cfg.responder_engine != "sdk" else
                "If it asks to change something, do it: every change, command or file write is sent "
@@ -13266,6 +13288,7 @@ def relay_main(cfg, argv):
     r = tg.send_one(cfg.responder_chat, relay_html(text, a.to, uid), reply_to=a.reply, parse_mode="HTML")
     until = datetime.fromisoformat(a.until).timestamp() if a.until else time.time() + 3 * 86400
     path = os.path.join(os.path.dirname(cfg.responder_log), "relay.json")
+    old = {}
     try:  # earlier messages still waiting for answers keep being watched
         with open(path, encoding="utf-8") as f:
             old = json.load(f)
@@ -13273,9 +13296,12 @@ def relay_main(cfg, argv):
         until = max(until, old.get("until", 0)) if mids else until
     except (OSError, ValueError, AttributeError):
         mids = []
+    tail = [x for x in (old.get("tail") if isinstance(old, dict) else None) or [] if isinstance(x, dict)]
     mids.append(r.get("message_id"))  # replies to this message are the answers (not to the one it replies to)
+    if r.get("message_id"):  # the group bot puts it into its chat tail: it must not contradict what was said here
+        tail = (tail + [{"mid": r["message_id"], "text": short(text, 600)}])[-CHAT_TAIL:]
     with open(path, "w", encoding="utf-8") as f:
-        json.dump({"mids": [x for x in mids if x], "until": until, "to": a.to}, f)
+        json.dump({"mids": [x for x in mids if x], "until": until, "to": a.to, "tail": tail}, f)
     print("relay: sent, message %s" % r.get("message_id"))
     return 0
 
