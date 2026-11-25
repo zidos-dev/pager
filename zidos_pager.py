@@ -13527,7 +13527,7 @@ def relay_main(cfg, argv):
             return 3
         dup = relay_recent_duplicate(old, a.to)
         if dup:
-            print("relay: уже отправлено %s в %s на «%s». Не дублируй. "
+            print("relay: %s уже отправлено в %s: «%s». Не дублируй — "
                   "поправь прошлое: relay --edit %s файл, или отправь новое с --force."
                   % (a.to, time.strftime("%H:%M", time.localtime(dup["ts"])),
                      str(dup.get("text") or "")[:80], dup.get("mid")), file=sys.stderr)
