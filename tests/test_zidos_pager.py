@@ -1,5 +1,6 @@
 import base64
 import glob
+import contextlib
 import io
 import json
 import socket
@@ -3929,6 +3930,54 @@ class HistoryParseTests(unittest.TestCase):
         self.assertIn('tg://user?id=5', sent[0][0])
         self.assertEqual(sent[0][1]["reply_to"], 65)
         self.assertNotEqual(cc.relay_main(cfg, ["--to", "Кто-то", txt]), 0)  # an unknown addressee is never guessed
+
+    def _relay_guard(self, rows, tail=None, extra=()):
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        log = os.path.join(td.name, "responder.jsonl")
+        if rows is not None:
+            with open(log, "w") as f:
+                f.write("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
+        if tail is not None:
+            with open(os.path.join(td.name, "relay.json"), "w") as f:
+                json.dump({"mids": [], "until": 0, "tail": tail}, f)
+        txt = os.path.join(td.name, "t.txt")
+        with open(txt, "w") as f:
+            f.write("Анна, вопрос")
+        cfg = types.SimpleNamespace(responder_token="T", responder_chat=-1, responder_log=log, api_base="http://x")
+        sent = []
+        err = io.StringIO()
+        with mock.patch.object(cc.TG, "send_one", lambda self, chat, text, **kw: sent.append(text) or {"message_id": 72}), \
+                contextlib.redirect_stderr(err):
+            code = cc.relay_main(cfg, ["--to", "Анна", *extra, txt])
+        return code, sent, err.getvalue()
+
+    def _row(self, age=60, **kw):
+        return {"ts": time.time() - age, "from": 5, "who": "Анна", "q": "где счёт?", "a": "тут", **kw}
+
+    def test_relay_refuses_after_a_fresh_autoreply(self):
+        code, sent, err = self._relay_guard([self._row()])
+        self.assertEqual((code, sent), (3, []))
+        self.assertIn("бот уже ответил Анна", err)
+        self.assertIn("«где счёт?»", err)
+
+    def test_relay_force_sends_after_an_autoreply(self):
+        code, sent, _ = self._relay_guard([self._row()], extra=["--force"])
+        self.assertEqual((code, len(sent)), (0, 1))
+
+    def test_relay_sends_when_the_autoreply_is_old(self):
+        self.assertEqual(self._relay_guard([self._row(age=16 * 60)])[0], 0)
+
+    def test_relay_ignores_skipped_relay_rows(self):
+        self.assertEqual(self._relay_guard([self._row(skipped="relay")])[0], 0)
+
+    def test_relay_sends_when_a_relay_came_after_the_autoreply(self):
+        self.assertEqual(self._relay_guard([self._row(age=120)], tail=[{"mid": 1, "text": "x", "ts": time.time() - 60}])[0], 0)
+
+    def test_relay_sends_without_a_responder_log_rows(self):
+        self.assertEqual(self._relay_guard([{"who": "Анна", "from": 5}])[0], 0)  # a row without ts is no answer
+        code, sent, _ = self._relay_guard(None)  # no log at all: the id is unknown, as before
+        self.assertEqual((code, sent), (2, []))
 
     def test_relay_html_mentions_the_addressee(self):
         self.assertEqual(cc.relay_html("Анна, привет! <b>", "Анна", 5),

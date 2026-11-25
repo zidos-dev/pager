@@ -13370,6 +13370,38 @@ def relay_html(text, name, uid):
     return tag + esc(text[len(name):]) if text.startswith(name) else tag + "\n" + esc(text)
 
 
+RELAY_GUARD_AGE = 15 * 60  # s: a bot answer older than this does not block a relay
+
+
+def relay_autoreply_seen(log_path, to, uid):
+    """The newest responder-log row (not skipped) for this addressee, if it is fresh and no relay came after it."""
+    best = None
+    try:
+        with open(log_path, encoding="utf-8") as f:
+            for ln in f:
+                try:
+                    d = json.loads(ln)
+                except ValueError:
+                    continue
+                if not isinstance(d, dict) or d.get("skipped") or not isinstance(d.get("ts"), (int, float)):
+                    continue
+                who = str(d.get("who") or "").lstrip("@").lower()
+                if d.get("from") == uid or who == to.lstrip("@").lower():
+                    best = d
+    except OSError:
+        return None
+    if not best or time.time() - best["ts"] > RELAY_GUARD_AGE:
+        return None
+    try:  # shortcut: the tail does not name the addressee, so a relay to anyone after the answer counts
+        with open(os.path.join(os.path.dirname(log_path), "relay.json"), encoding="utf-8") as f:
+            tail = json.load(f).get("tail") or []
+        if any(isinstance(x, dict) and isinstance(x.get("ts"), (int, float)) and x["ts"] > best["ts"] for x in tail):
+            return None
+    except (OSError, ValueError, AttributeError):
+        pass
+    return best
+
+
 def relay_main(cfg, argv):
     """zidos_pager.py relay --to NAME FILE [--reply MID]: a message to the shared chat on the owner's behalf. The
     addressee is required and mentioned; their id comes from the responder log (they wrote to the bot before).
@@ -13380,6 +13412,7 @@ def relay_main(cfg, argv):
     ap.add_argument("--reply", type=int)
     ap.add_argument("--until")
     ap.add_argument("--bot")
+    ap.add_argument("--force", action="store_true", help="send even if the group bot has just answered the addressee")
     ap.add_argument("file")
     a = ap.parse_args(argv)
     if not cfg.responder_token:  # the group bot lives in bots/ (adopted from this env 08.11): relay through it
@@ -13410,6 +13443,13 @@ def relay_main(cfg, argv):
     if uid is None:
         print("relay: %s has not written to the bot yet, the id is unknown" % a.to, file=sys.stderr)
         return 2
+    if not a.force:  # the group autoreply already answered this addressee: a second message would double the answer
+        hit = relay_autoreply_seen(cfg.responder_log, a.to, uid)
+        if hit:
+            print("relay: бот уже ответил %s в %s на «%s». Не дублируй. Нужно поправить или дополнить ответ бота "
+                  "— повтори с --force." % (a.to, time.strftime("%H:%M", time.localtime(hit["ts"])),
+                                            str(hit.get("q") or "")[:80]), file=sys.stderr)
+            return 3
     with open(a.file, encoding="utf-8") as f:
         text = f.read().strip()
     tg = TG(cfg.responder_token, cfg.api_base)
