@@ -98,6 +98,30 @@ class DeadlineTests(unittest.TestCase):
             s.close()
 
 
+    def test_authenticated_slow_body_is_allowed_and_deadline_rearms(self):  # M1 regression: big uploads
+        w = WebEnv(self)
+        w.srv.stop()
+        srv = cc.WebServer(w.e.bot, "127.0.0.1", 0, w.static, io_timeout=5, max_handlers=4, request_deadline=1.0)
+        srv.start()
+        self.addCleanup(srv.stop)
+        body = json.dumps({"text": ""}).encode()
+        hdr = (b"POST /api/session/a1/send HTTP/1.1\r\nHost: x\r\nX-Tg-Init-Data: %s\r\nContent-Length: %d\r\n\r\n"
+               % (make_init_data().encode(), len(body)))
+        s = socket.create_connection(("127.0.0.1", srv.port), timeout=5)
+        s.sendall(hdr)
+        for i in range(0, len(body), 4):  # slower than the 1 s deadline in total, each chunk well within io_timeout
+            s.sendall(body[i:i + 4])
+            time.sleep(0.4)
+        out = s.recv(65536)
+        self.assertTrue(out.startswith(b"HTTP/1.1 "), out)
+        self.assertNotIn(b" 401 ", out.split(b"\r\n")[0])  # authenticated, not cut by the 1 s deadline
+        # keep-alive: the next request gets a fresh deadline, so a slow unauthenticated one is cut (closed, no reply)
+        s.sendall(b"POST /api/login HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\n{")
+        time.sleep(1.6)
+        self.assertEqual(s.recv(1), b"")
+        s.close()
+
+
 class JsonAndLogTests(unittest.TestCase):
     def setUp(self):
         self.w = WebEnv(self)

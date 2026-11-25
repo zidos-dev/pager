@@ -13200,6 +13200,7 @@ class WebServer:
                 uid = self._auth()  # before any work with the store
                 if uid is None:
                     return self._json(401, {"error": "auth"})
+                self._raw.deadline = None  # authenticated (uploads are slow): only the per-recv io_timeout applies
                 body = {}
                 if method == "GET" and path == "/api/file":
                     q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
