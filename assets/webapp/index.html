@@ -41,9 +41,13 @@
   --r:16px;
   --gut:16px;  /* one screen edge for every block: titles, tiles, cards, feed, composer, sheet */
   --perm-danger:#d70015;
+  --st-wait-ink:#c9852a;  /* подпись ожидания */
+  --fab-shadow:0 8px 24px rgba(0,0,0,.18);
+  --veil:rgba(0,0,0,.38);--veil-solid:#000;--on-veil:rgba(255,255,255,.18);
   --press:color-mix(in srgb,var(--ink) 20%,transparent);  /* отклик нажатия: заливка тоном, как у .card */
   --shadow:none;
   --glass-bar:color-mix(in srgb,var(--canvas) 72%,transparent);  /* шапки списка и сессии: ~72 % тона окна (вкус владельца; выбор «стекло» 05.11) */
+  --glass-bar-dense:color-mix(in srgb,var(--canvas) 90%,transparent);  /* шапка над живой лентой: текст лент не просвечивает, читаемость держит заливка, не blur */
   --glass-cap:color-mix(in srgb,var(--panel) 88%,transparent);
   --glass-fx:blur(20px) saturate(1.2);
   --grain-a:#2f7de1;  /* первое световое поле зерна: синий действия Telegram, в обеих темах */
@@ -57,13 +61,15 @@
 :root.in-tg{--action:#d2fb4a;--action-ink:#111214;--link:var(--ink)}  /* surfaces stay Telegram's; the Zidos brand is the lime action and Onest */
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 .sa-top{padding-top:env(safe-area-inset-top,0px)}
-.back{display:inline-flex;align-items:center;gap:2px;color:color-mix(in srgb,var(--link) 80%,var(--ink));font-size:17px;letter-spacing:-.2px;min-height:44px;padding:0 6px 0 2px;flex:none}
+.back{display:inline-flex;align-items:center;gap:2px;color:var(--ink);border-radius:22px;font-size:17px;letter-spacing:-.2px;min-height:44px;padding:0 6px 0 2px;flex:none}
 .navbar{position:sticky;top:0;z-index:8;display:flex;align-items:center;gap:8px;min-height:52px;margin:0 -12px;padding:calc(env(safe-area-inset-top,0px) + 4px) 12px 4px;background:var(--canvas)}
 .back svg{margin-left:-6px}
 .navbar .nt{min-width:0;flex:1;font-weight:600;font-size:17px;letter-spacing:-.2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:0;transition:opacity .15s}
 .navbar.scrolled .nt{opacity:1}
-.fab{position:fixed;left:16px;right:16px;bottom:calc(env(safe-area-inset-bottom,0px) + 12px);z-index:12;max-width:688px;margin:0 auto;background:var(--action);color:var(--action-ink);border-radius:16px;padding:13px 26px;font-weight:600;font-size:16px;min-height:50px;box-shadow:0 8px 24px rgba(0,0,0,.18)}
-.fab:disabled{background:color-mix(in srgb,var(--action) 32%,var(--canvas));color:var(--action-ink);box-shadow:none}  /* приглушённая та же кнопка: белая на холсте читалась подписью (09.11) */
+.fab{position:fixed;left:16px;right:16px;bottom:calc(env(safe-area-inset-bottom,0px) + 12px);z-index:12;max-width:688px;margin:0 auto;background:var(--action);color:var(--action-ink);border-radius:16px;padding:13px 26px;font-weight:600;font-size:16px;min-height:50px;box-shadow:var(--fab-shadow)}
+.fab:disabled{background:color-mix(in srgb,var(--ink) 10%,var(--canvas));color:color-mix(in srgb,var(--ink) 70%,var(--canvas));box-shadow:none}  /* отключённая: тон холста и текст ≥4.5:1, подсказка над ней говорит, что заполнить */
+.fab-hint{position:fixed;left:16px;right:16px;bottom:calc(env(safe-area-inset-bottom,0px) + 74px);z-index:12;max-width:688px;margin:0 auto;text-align:center;font-size:14px;color:var(--muted);pointer-events:none}
+.fab-hint[hidden]{display:none}
 #new-screen ~ .fab{}
 #new-screen:has(~ .fab:not([hidden])){padding-bottom:calc(env(safe-area-inset-bottom,0px) + 84px)}  /* место под плавающую «Начать»: последние папки не уходят под неё (телефон лёжа) */
 .gate{padding:40px 8px;display:grid;gap:14px}
@@ -111,7 +117,7 @@ textarea:focus,input:focus,textarea:focus-visible,input:focus-visible{outline:no
 .sfoot{position:absolute;left:0;right:0;bottom:0;z-index:8;padding:0 var(--gut);background:linear-gradient(transparent,var(--sfbg,var(--canvas)) 55%)}
 .sfoot>*{max-width:696px;margin-left:auto;margin-right:auto}
 #s-body .navbar{margin:0 calc(-1 * var(--gut))}
-.swipe-under{position:fixed;inset:0;z-index:9;pointer-events:none;background:#000;opacity:0}
+.swipe-under{position:fixed;inset:0;z-index:9;pointer-events:none;background:var(--veil-solid);opacity:0}
 /* слои поверх списка: сессия → сабтаск / новая сессия; у каждого своя прокрутка */
 #sub-screen:not([hidden]),#new-screen:not([hidden]){position:fixed;left:0;right:0;top:var(--vvtop,0px);height:var(--vvh,100dvh);overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;background:var(--canvas);z-index:11;max-width:none;padding:0 12px;will-change:transform}  /* слой слайда постоянный: will-change не переключаем на каждом переходе */
 #sub-screen>*,#new-screen>*{max-width:696px;margin-left:auto;margin-right:auto}
@@ -123,7 +129,7 @@ html.locked,html.locked body{overflow:hidden}
    Пока открыт слой и клавиатура, список не рисуется (visibility сохраняет высоту и прокрутку); кнопка списка под слоями скрыта. */
 html.locked:has(:is(textarea,input):focus) #list-screen{visibility:hidden}
 html[data-view="session"] .fab,html[data-view="sub"] .fab{display:none}
-.scrim{position:fixed;inset:0;z-index:29;background:rgba(0,0,0,.38);-webkit-backdrop-filter:blur(12px) saturate(1.2);backdrop-filter:blur(12px) saturate(1.2);opacity:0;pointer-events:none}  /* лист поверх размытого слоя (вкус владельца); размытие стоит, проявляет его opacity */
+.scrim{position:fixed;inset:0;z-index:29;background:var(--veil);-webkit-backdrop-filter:blur(12px) saturate(1.2);backdrop-filter:blur(12px) saturate(1.2);opacity:0;pointer-events:none}  /* лист поверх размытого слоя (вкус владельца); размытие стоит, проявляет его opacity */
 .scrim.on{pointer-events:none}  /* касания над листом ловит .shade — он и закрывает лист */
 .sheet .grab{display:block;width:38px;height:5px;border-radius:3px;background:var(--muted);opacity:.35;margin:-4px auto 10px}
 .enter{animation:msgIn .26s cubic-bezier(.2,.9,.25,1) both}
@@ -132,13 +138,12 @@ html[data-view="session"] .fab,html[data-view="sub"] .fab{display:none}
 .toast.off{opacity:0;transform:translateY(8px)}
 .btn,.chip,.opt,.subi,.iconbtn,.slash,.clip,.send,.back,.subbtn,.fab{transition:transform .12s ease-out,opacity .12s,box-shadow .12s ease-out}
 /* нажатие — заливкой тоном, без масштаба (вкус владельца, designkit-owner) */
-.btn:active,.chip:active,.opt:active,.subi:active,.iconbtn:active,.slash:active,.clip:active,.send:active,.subbtn:active,.fab:active{box-shadow:inset 0 0 0 999px var(--press)}
-.fab:active{box-shadow:inset 0 0 0 999px var(--press),0 8px 24px rgba(0,0,0,.18)}
+.btn:active,.chip:active,.opt:active,.subi:active,.iconbtn:active,.slash:active,.clip:active,.send:active,.subbtn:active,.back:active{box-shadow:inset 0 0 0 999px var(--press)}
 /* залитые кнопки: тон нажатия цветом их же текста — --press (ink) на заливке ink/lime не виден (Fable Н1) */
 .iconbtn.plus:active,.btn.pri:active,.send:active{box-shadow:inset 0 0 0 999px color-mix(in srgb,var(--action-ink) 22%,transparent)}
-.fab:active{box-shadow:inset 0 0 0 999px color-mix(in srgb,var(--action-ink) 22%,transparent),0 8px 24px rgba(0,0,0,.18)}
+.fab:active{box-shadow:inset 0 0 0 999px color-mix(in srgb,var(--action-ink) 22%,transparent),var(--fab-shadow)}
 #session-screen .send:active{box-shadow:inset 0 0 0 999px color-mix(in srgb,var(--lab-lime-ink) 22%,transparent)}
-.card:active{background:color-mix(in srgb,var(--panel) 80%,var(--ink))}  /* press tone ΔL* ≥15 in both themes (owner 27.10: 8–10 % is too little) */
+.card:active{background:color-mix(in srgb,var(--panel) 74%,var(--ink))}  /* press tone ΔL* ≥15 in both themes (owner 27.10: 8–10 % is too little) */
 .cw.act .card{transition:none}  /* transform ведут палец и пружина — CSS-переход их не догоняет */
 .lb{transition:none}
 
@@ -157,9 +162,8 @@ html:has(.lab-ask-root[data-state="pill"]) #s-tobot{margin-bottom:62px}  /* пи
 .skeys button:active{background:color-mix(in srgb,var(--ink) 24%,var(--panel))}  /* ΔL* ≥15 на светлой, как у карточек (Fable Н5) */
 .snext{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;margin-bottom:6px;padding:0 4px 0 16px;border-radius:22px;background:var(--glass-cap);-webkit-backdrop-filter:var(--glass-fx);backdrop-filter:var(--glass-fx);box-shadow:var(--shadow);font-size:14px;color:var(--muted)}
 .snext button{flex:none;min-height:44px;padding:0 14px;border-radius:22px;color:var(--ink);font:inherit;font-weight:600}
-.skeys{display:flex;gap:6px;margin-bottom:6px}
-.skeys button{flex:none;min-width:48px;min-height:44px;padding:0 14px;border-radius:22px;background:var(--glass-cap);-webkit-backdrop-filter:var(--glass-fx);backdrop-filter:var(--glass-fx);box-shadow:var(--shadow);color:var(--ink);font:inherit;font-size:15px;font-weight:500}
-.skeys #s-screen{margin-left:auto}
+.skeys{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin-bottom:6px}
+.skeys button{min-width:0;min-height:44px;padding:0 4px;border-radius:22px;background:var(--glass-cap);-webkit-backdrop-filter:var(--glass-fx);backdrop-filter:var(--glass-fx);box-shadow:var(--shadow);color:var(--ink);font:inherit;font-size:15px;font-weight:500}
 /* поле: две строки и больше — кнопки уходят в нижний ряд, текст на всю ширину (вкус владельца 11.11) */
 #session-screen .compose.ml{flex-wrap:wrap}
 #session-screen .compose.ml textarea{order:-1;flex:1 1 100%}
@@ -192,6 +196,8 @@ html:has(.lab-ask-root[data-state="pill"]) #s-tobot{margin-bottom:62px}  /* пи
 .iconbtn svg{display:block}
 .iconbtn.plus{background:var(--action);color:var(--action-ink)}
 .lsec{font-size:15px;font-weight:600;color:var(--ink);letter-spacing:-.1px;margin:16px 0 4px}
+.lsec.pri{font-size:20px;font-weight:600;letter-spacing:-.3px}  /* главное выше сгиба: «ждёт вас» крупнее; «в работе» тише, без новых цветов */
+.lsec.sub{font-size:14px;font-weight:500;color:var(--muted)}
 .lsec:first-child,.list-off:first-child + .lsec{margin-top:0}  /* строка «Нет связи» — первый ребёнок, но вне потока: у секции не появляется верхний отступ 16 px */
 .dot{width:9px;height:9px;border-radius:50%;margin-top:6px;background:var(--muted)}
 .dot.wait{background:#e8a33d}.dot.work{background:#3e8cf5}.dot.done{background:#34b26a}.dot.fail{background:var(--danger)}.dot.ask{background:#e8a33d;box-shadow:0 0 0 3px color-mix(in srgb,#e8a33d 25%,transparent)}
@@ -200,9 +206,9 @@ html:has(.lab-ask-root[data-state="pill"]) #s-tobot{margin-bottom:62px}  /* пи
 .pi{width:18px;height:18px;margin-top:3px;color:#e8a33d;display:block}.sc .pi{width:16px;height:16px;margin:0}
 .card.perm .nm{font-weight:650}
 .sw{font-size:12.5px;font-weight:600;color:var(--muted)}
-.sw.wait{color:#c9852a}.sw.fail{color:var(--danger)}
+.sw.wait{color:var(--st-wait-ink)}.sw.fail{color:var(--danger)}
 .top h1{font-size:34px;font-weight:600;letter-spacing:-1px;margin:0;transition:opacity 160ms var(--m-fade,ease)}
-.lbar{position:fixed;left:0;right:0;top:0;z-index:7;height:calc(env(safe-area-inset-top,0px) + 48px);padding-top:env(safe-area-inset-top,0px);display:grid;place-items:center;font-size:17px;font-weight:600;color:var(--ink);opacity:0;pointer-events:none;background:var(--glass-bar);-webkit-backdrop-filter:var(--glass-fx);backdrop-filter:var(--glass-fx);transition:opacity 180ms var(--m-fade,ease)}
+.lbar{position:fixed;left:0;right:0;top:0;z-index:7;height:calc(env(safe-area-inset-top,0px) + 48px);padding-top:env(safe-area-inset-top,0px);display:grid;place-items:center;font-size:17px;font-weight:600;color:var(--ink);opacity:0;pointer-events:none;background:var(--glass-bar-dense);-webkit-backdrop-filter:var(--glass-fx);backdrop-filter:var(--glass-fx);transition:opacity 180ms var(--m-fade,ease)}
 #lb-new{position:absolute;right:12px;top:calc(env(safe-area-inset-top,0px) + 6px);min-width:36px;min-height:36px;pointer-events:auto}#lb-new svg{width:20px;height:20px}#lb-new::after{content:"";position:absolute;inset:-4px}html:not(.list-scrolled) #lb-new,html.locked #lb-new{visibility:hidden}
 html.list-scrolled .lbar{opacity:1}html.list-scrolled .top h1{opacity:0}html.locked .lbar{opacity:0}
 @media (prefers-reduced-motion:reduce){.lbar,.top h1{transition:none}}
@@ -213,7 +219,10 @@ html.list-scrolled .lbar{opacity:1}html.list-scrolled .top h1{opacity:0}html.loc
   html[data-view="session"] .card.cur,html[data-view="sub"] .card.cur{background:color-mix(in srgb,var(--panel) 88%,var(--ink))}  /* открытая справа сессия — тоном */
   .session-back{display:none}  /* список всегда виден слева: «← Сессии» вёл к пустой заглушке */
   #session-screen:not([hidden]){left:404px;right:12px;top:12px;height:calc(100dvh - 24px);border-radius:28px;background:var(--panel);--sfbg:var(--panel);overflow:hidden}
-  #session-screen .session-header{background:color-mix(in srgb,var(--panel) 72%,transparent)}
+  #session-screen .session-header{background:color-mix(in srgb,var(--panel) 90%,transparent)}
+  #session-screen .block{background:var(--soft)}  /* панель уже белая: плитка «Что сейчас» тоном, не белым на белом */
+  #session-screen .session-back .back,#session-screen .session-header .more{background:var(--soft)}  /* панель уже белая: кнопки тоном, не белым на белом */
+  html[data-view="session"] .card.cur:active,html[data-view="sub"] .card.cur:active{background:color-mix(in srgb,var(--panel) 66%,var(--ink))}  /* нажатие не перебивается тоном открытой справа */
   #session-screen .msg:not(.thinking){background:var(--soft);box-shadow:none}
   #session-screen .older{background:var(--soft)}
   #session-screen .older:active{background:color-mix(in srgb,var(--soft) 80%,var(--ink))}
@@ -221,17 +230,19 @@ html.list-scrolled .lbar{opacity:1}html.list-scrolled .top h1{opacity:0}html.loc
   html[data-view="new"] #new-screen{left:404px;right:12px;top:12px;width:auto;height:calc(100dvh - 24px);border-radius:28px;background:var(--panel);overflow:auto}  /* «Новая сессия» в правой панели, список слева */
   html[data-view="new"] #new-screen .navbar{display:none}
   html[data-view="new"] #new-screen .block{background:transparent;box-shadow:none}  /* панель уже белая: вторая плитка того же тона не нужна */
-  html[data-view="new"] .fab{left:416px;right:24px;bottom:24px;max-width:668px;margin:0 auto}  /* по ширине колонки формы */
+  html[data-view="new"] .fab{left:416px;right:24px;bottom:24px;max-width:668px;margin:0 auto}
+  html[data-view="new"] .fab-hint{left:416px;right:24px;bottom:86px;max-width:668px}  /* по ширине колонки формы */
   .lbar{width:404px;right:auto}
 }
 .sum{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:4px;color:var(--muted);font-size:14px}
 .sum b{color:var(--ink);font-weight:600}
 .quota{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:6px 10px;align-items:center;margin-top:10px;font-size:13px;color:var(--muted)}
-.qr{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px;min-height:56px;padding:8px 14px;border-radius:14px;background:var(--soft)}
+.qr{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:12px;min-height:56px;padding:8px 14px;border-radius:14px;background:var(--soft)}
 .qr .qp{font-size:17px;font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap}
 .qr .qp.hot{color:color-mix(in srgb,var(--danger) 80%,var(--ink))}  /* 17px на --soft: чистый --danger в светлой теме даёт 3.8 < 4.5 */
-.qr{grid-template-columns:minmax(0,1fr) auto 44px}
 .qpin,.qpin-x{width:44px;height:44px;border-radius:50%}
+.qpw{display:grid;justify-items:center;gap:0;min-width:56px}
+.qpc{font-size:12px;line-height:12px;margin-bottom:-2px;color:var(--muted);white-space:nowrap}
 .qpin{background:var(--panel);color:var(--ink);transition:background-color .15s ease-out,color .15s ease-out}
 .qpin[aria-pressed="true"]{background:var(--ink);color:var(--panel)}  /* выбранное инверсией */
 #q-refresh{width:100%;margin-top:14px}
@@ -259,6 +270,12 @@ html.list-scrolled .lbar{opacity:1}html.list-scrolled .top h1{opacity:0}html.loc
 .tag.cur{color:var(--ink)}
 .empty{color:var(--muted);text-align:center;padding:48px 16px}
 .empty p{margin:0}
+.empty.live{display:grid;justify-items:center;gap:8px;padding:56px 24px 24px}
+.empty .et{color:var(--ink);font-size:20px;line-height:26px;font-weight:500;letter-spacing:-.3px}
+.empty.live p{max-width:30ch;font-size:15px;line-height:1.4}
+.empty.live .btn{flex:none;min-width:168px;margin-top:20px;background:var(--panel);color:var(--ink)}
+.empty.live .retry-note{margin-top:4px;font-size:13px;font-variant-numeric:tabular-nums}
+.empty.live .btn.pri{background:var(--action);color:var(--action-ink)}  /* призыв отдельно от текста, с зазором */
 /* «Нет связи» вне потока: в потоке строка сдвигала карточки на 52 px (Fable Н7) */
 .list-off{position:absolute;left:0;right:0;top:2px;margin:0;color:var(--muted);font-size:13px;line-height:1.35;text-align:center;pointer-events:none}  /* в верхнем отступе списка (24 px): не налезает на секцию */
 .send-hint{display:none;margin:6px auto 0;padding:0 2px;color:var(--muted);font-size:13px;line-height:1.35}
@@ -276,7 +293,7 @@ html.list-scrolled .lbar{opacity:1}html.list-scrolled .top h1{opacity:0}html.loc
 .chain{display:block;margin-top:6px;font-size:14px;color:var(--muted);text-align:left;padding:6px 0;min-height:32px}
 .chain::after{content:"\00a0›";color:var(--link)}  /* неразрывный пробел: «›» переносится вместе с последним словом, не один на строке (владелец 21.10) */
 .block{background:var(--panel);border-radius:var(--r);padding:14px;margin-top:10px}
-.block h3{font-size:13px;font-weight:600;color:var(--muted);letter-spacing:.3px;text-transform:uppercase;margin:0 0 8px}
+.block h3{font-size:13px;font-weight:500;color:var(--muted);margin:0 0 8px}  /* как подписи «Папка»/«Модель» (.state): обычный регистр, вес 500 */
 .reason{font-size:16px;line-height:1.4;overflow-wrap:anywhere}
 .q{font-size:17px;font-weight:600;line-height:1.35;margin-bottom:10px}
 .qstep{color:var(--muted);font-size:13px;margin-bottom:4px}
@@ -301,7 +318,7 @@ html.list-scrolled .lbar{opacity:1}html.list-scrolled .top h1{opacity:0}html.loc
 .btn.dng{color:var(--danger)}
 .hist{display:flex;flex-direction:column;gap:6px;margin-top:6px}
 .hrow{display:flex;align-items:flex-start;gap:10px}.hrow h2{flex:1;min-width:0}
-.iconbtn.more{background:transparent;color:var(--link);margin:-6px -8px 0 0}
+.iconbtn.more{background:var(--panel);color:var(--ink);margin:-6px -8px 0 0}
 .alist{display:grid;gap:2px;background:var(--soft);border-radius:14px;overflow:hidden;margin-bottom:10px}
 .arow{text-align:left;padding:13px 14px;min-height:48px;font-size:16px;background:var(--panel)}
 .arow.dng{color:var(--danger)}
@@ -320,10 +337,11 @@ html.list-scrolled .lbar{opacity:1}html.list-scrolled .top h1{opacity:0}html.loc
 .me .pv{margin-left:auto}
 .pvwrap{align-self:flex-end;max-width:86%}
 .pv{cursor:zoom-in}
-.lb{position:fixed;left:0;right:0;top:0;height:var(--tg-viewport-height,100vh);z-index:40;background:rgba(0,0,0,.92);display:flex;align-items:center;justify-content:center;touch-action:pinch-zoom;overflow:auto}
+.lb{position:fixed;left:0;right:0;top:0;height:var(--tg-viewport-height,100vh);z-index:40;background:var(--veil-solid);display:flex;align-items:center;justify-content:center;touch-action:pinch-zoom;overflow:auto}
 .lb img{width:auto;height:auto;max-width:100%;max-height:calc(var(--tg-viewport-height,100vh) - 120px);object-fit:contain;touch-action:pinch-zoom}
-.lb .lbx{position:fixed;top:calc(env(safe-area-inset-top,0px) + 10px);right:12px;width:40px;height:40px;border-radius:50%;background:rgba(255,255,255,.18);color:#fff;font-size:20px;display:grid;place-items:center}
-.lb .lbd{position:fixed;bottom:calc(env(safe-area-inset-bottom,0px) + 16px);left:50%;transform:translateX(-50%);background:rgba(255,255,255,.18);color:#fff;border-radius:12px;padding:10px 16px;font-weight:500}
+@supports (height:100dvh){.lb{height:var(--tg-viewport-height,100dvh)}.lb img{max-height:calc(var(--tg-viewport-height,100dvh) - 120px)}}  /* откат: без dvh остаётся 100vh */
+.lb .lbx{position:fixed;top:calc(env(safe-area-inset-top,0px) + 10px);right:12px;width:40px;height:40px;border-radius:50%;background:var(--on-veil);color:#fff;font-size:20px;display:grid;place-items:center}
+.lb .lbd{position:fixed;bottom:calc(env(safe-area-inset-bottom,0px) + 16px);left:50%;transform:translateX(-50%);background:var(--on-veil);color:#fff;border-radius:12px;padding:10px 16px;font-weight:500}
 .files{display:flex;flex-direction:column;gap:6px;margin-top:8px}
 .file{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 10px;align-items:center;background:var(--soft);border-radius:12px;padding:8px 10px}
 .file .fi{width:20px;height:20px;grid-row:1/3;color:var(--muted)}
@@ -398,8 +416,10 @@ html.list-scrolled .lbar{opacity:1}html.list-scrolled .top h1{opacity:0}html.loc
 .compose textarea{caret-color:var(--action)}
 .field{width:100%;border:0;border-radius:12px;background:var(--soft);color:var(--ink);font:inherit;padding:11px 12px}
 textarea.field{min-height:120px;resize:vertical}
+#n-text{min-height:clamp(140px,34dvh,320px)}  /* форма занимает экран: между задачей и «Начать» нет пустоты в 400 px */
 .dirs{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
 .dirs .chip{background:var(--soft)}
+.dirs .chip:first-child:not(:last-child){flex:0 1 auto;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dirs .chip[aria-pressed="true"]{background:var(--action);color:var(--action-ink)}
 .natt{display:flex;align-items:center;gap:8px;margin-top:8px;min-width:0}
 #new-screen .clip{background:var(--soft);color:var(--muted)}
@@ -453,7 +473,6 @@ textarea.field{min-height:120px;resize:vertical}
 .album.a3 .pv:first-child{grid-row:1/3;aspect-ratio:auto;height:0;min-height:100%}  /* высота 0: портретный кадр не раздувает строки, min-height растягивает на обе */
 .pvwrap{display:flex;flex-direction:column;align-items:flex-end;align-self:flex-end;max-width:86%}
 .pvwrap .album{margin-left:0;width:300px;max-width:100%}  /* min(300px,100%) в обёртке по содержимому — цикл, WebKit схлопывал альбом в 0 */
-.lb{background:#000!important}
 .lb .lbx{width:44px;height:44px}
 .toast .ta{color:var(--canvas)!important;font-weight:700;text-decoration:underline;text-underline-offset:3px}
 .toast span{text-wrap:balance}
@@ -501,7 +520,7 @@ textarea.field{min-height:120px;resize:vertical}
 #b-vlist,#b-vadd,#b-vedit{animation:pv-in .22s cubic-bezier(.32,.72,0,1)}  /* вид листа «Боты» проявляется при смене (display:none → блок перезапускает анимацию) */
 .b-form .field{min-height:44px}
 .b-form textarea.field{min-height:96px;resize:vertical}
-.b-h{margin:14px 0 0;font-size:13px;font-weight:600;color:var(--muted);letter-spacing:.3px;text-transform:uppercase}
+.b-h{margin:14px 0 0;font-size:13px;font-weight:500;color:var(--muted)}
 .b-back{display:inline-flex;align-items:center;min-height:44px;padding:0 4px;margin-left:-4px;color:var(--link);font-size:16px}
 #bots-sheet .m-l{margin-top:8px}
 .b-groups{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
@@ -594,7 +613,7 @@ textarea.field{min-height:120px;resize:vertical}
  <div class="sfoot">
   <button class="tobot" type="button" id="s-tobot" hidden aria-label="Jump to latest" data-i18n-attr="aria-label:toEnd"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v13M6 12.5l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
   <div class="snext" id="s-next" hidden><span id="s-next-t"></span><button type="button" id="s-next-go"><span data-i18n="nextGo">Next</span> ›</button></div>
-  <div class="skeys" id="s-keys" hidden><button type="button" data-k="y">y</button><button type="button" data-k="n">n</button><button type="button" data-k="enter" aria-label="Enter">⏎</button><button type="button" data-k="esc">Esc</button><button type="button" id="s-screen" data-i18n="keyScreen">Screen</button></div>
+  <div class="skeys" id="s-keys" hidden><button type="button" data-k="y" aria-label="Send y (yes)" data-i18n-attr="aria-label:keyYesAria">y</button><button type="button" data-k="n" aria-label="Send n (no)" data-i18n-attr="aria-label:keyNoAria">n</button><button type="button" data-k="enter" aria-label="Send Enter" data-i18n-attr="aria-label:keyEnterAria">⏎</button><button type="button" data-k="esc" aria-label="Send Escape" data-i18n-attr="aria-label:keyEscAria">Esc</button><button type="button" id="s-screen" aria-label="Show the terminal screen" data-i18n="keyScreen" data-i18n-attr="aria-label:keyScreenAria">Screen</button></div>
   <div id="s-attach" hidden></div>
   <div class="compose"><button class="slash" type="button" id="s-slash" aria-label="Claude Code commands" data-i18n-attr="aria-label:slashAria"><svg width="22" height="22"><use href="#i-slash"/></svg></button><button class="clip" type="button" id="s-clip" aria-label="Attach files" data-i18n-attr="aria-label:attachAria"><svg width="22" height="22"><use href="#i-clip"/></svg></button><input type="file" id="s-file" multiple hidden><textarea id="s-text" rows="1" placeholder="Message" aria-label="Message to the session" data-i18n-attr="aria-label:messageAria"></textarea><button class="send" type="button" id="s-send" aria-label="Send" data-i18n-attr="aria-label:send" disabled><svg width="22" height="22"><use href="#i-up"/></svg></button></div>
   <p class="send-hint" id="s-hint"></p>
@@ -625,6 +644,7 @@ textarea.field{min-height:120px;resize:vertical}
 </section></main>
 <div class="lbar"><span aria-hidden="true" data-i18n="sessions">Sessions</span><button class="iconbtn plus" type="button" id="lb-new" hidden aria-label="New session" data-i18n-attr="aria-label:newSession"><svg width="22" height="22"><use href="#i-plus"/></svg></button></div>
 <div class="pane-empty" data-i18n="paneEmpty">Choose a session on the left</div>
+<div class="fab-hint" id="fab-hint" hidden data-i18n="startHint">Describe the task above to start</div>
 <button class="fab" type="button" id="fab" hidden data-i18n="newSession">New session</button>
 <div class="shade" id="shade" hidden></div>
 <div class="scrim" id="scrim"></div>
@@ -774,6 +794,11 @@ const STR = {
   "noResults": "Nothing found",
   "qRefresh": "Refresh",
   "qPin": "Show {n} in the header",
+  "qPinCap": "Pin",
+  "qPinned": "Pinned",
+  "listFailHint": "Check your connection and try again. Your sessions are safe.",
+  "emptyHint": "Nothing is waiting for you and nothing is running. Sessions that need an answer or approval show up here first.",
+  "startHint": "Describe the task above to start",
   "qAt": "Data as of {t}",
   "qNext": "Data as of {t}, the next refresh is possible at {n}",
   "qEmpty": "No quota data yet",
@@ -881,7 +906,7 @@ const STR = {
   "updateAvailable": "Update available",
   "updateNow": "Update",
   "whatNow": "What's happening",
-  "toEnd": "Jump to latest", "keyScreen": "Screen", "nextWait": "{n} more waiting", "nextGo": "Next",
+  "toEnd": "Jump to latest", "keyScreen": "Screen", "keyYesAria": "Send y (yes)", "keyNoAria": "Send n (no)", "keyEnterAria": "Send Enter", "keyEscAria": "Send Escape", "keyScreenAria": "Show the terminal screen", "nextWait": "{n} more waiting", "nextGo": "Next",
   "slashAria": "Claude Code commands",
   "attachAria": "Attach files",
   "removeAria": "Remove",
@@ -930,6 +955,7 @@ const STR = {
   "noSessions": "No sessions",
   "listFail": "Couldn't load sessions",
   "listOff": "Offline · data from {t}",
+  "listRetryAuto": "Last tried at {t}. Retrying automatically.",
   "retry": "Retry",
   "permTitle": "Permission",
   "permPill": "Permission · {title}",
@@ -1084,7 +1110,7 @@ const STR = {
   "confStop": "Stop “{name}”? The conversation is kept.",
   "confStopPlain": "Stop the session?",
   "homeDir": "Home (~)",
-  "otherDir": "Other",
+  "otherDir": "Other folder",
   "noDir": "No such folder",
   "pathAria": "Folder path",
   "start": "Start",
@@ -1111,6 +1137,11 @@ const STR = {
   "noResults": "Ничего не найдено",
   "qRefresh": "Обновить",
   "qPin": "Показывать {n} в шапке",
+  "qPinCap": "В шапку",
+  "qPinned": "В шапке",
+  "listFailHint": "Проверьте соединение и повторите. Сессии на месте.",
+  "emptyHint": "Ничего не ждёт вас и ничего не идёт. Сессии, которым нужен ответ или разрешение, появятся здесь первыми.",
+  "startHint": "Опишите задачу выше, чтобы начать",
   "qAt": "Данные на {t}",
   "qNext": "Данные на {t}, обновить можно в {n}",
   "qEmpty": "Данных о квотах пока нет",
@@ -1218,7 +1249,7 @@ const STR = {
   "updateAvailable": "Доступно обновление",
   "updateNow": "Обновить",
   "whatNow": "Что сейчас",
-  "toEnd": "К последним", "keyScreen": "Экран", "nextWait": "Ещё ждут {n}", "nextGo": "Следующая",
+  "toEnd": "К последним", "keyScreen": "Экран", "keyYesAria": "Отправить y (да)", "keyNoAria": "Отправить n (нет)", "keyEnterAria": "Отправить Enter", "keyEscAria": "Отправить Escape", "keyScreenAria": "Показать экран терминала", "nextWait": "Ещё ждут {n}", "nextGo": "Следующая",
   "slashAria": "Команды Claude Code",
   "attachAria": "Прикрепить файлы",
   "removeAria": "Убрать",
@@ -1267,6 +1298,7 @@ const STR = {
   "noSessions": "Сессий нет",
   "listFail": "Не удалось загрузить сессии",
   "listOff": "Нет связи · данные на {t}",
+  "listRetryAuto": "Последняя попытка в {t}. Повторяем сами.",
   "retry": "Повторить",
   "permTitle": "Разрешение",
   "permPill": "Разрешение · {title}",
@@ -1421,7 +1453,7 @@ const STR = {
   "confStop": "Остановить «{name}»? Разговор сохранится.",
   "confStopPlain": "Остановить сессию?",
   "homeDir": "Домашняя (~)",
-  "otherDir": "Другая",
+  "otherDir": "Другая папка",
   "noDir": "Такой папки нет",
   "pathAria": "Путь к папке",
   "start": "Запустить",
@@ -1615,18 +1647,18 @@ function renderList(){
   let body;
   // ждущие — обычными строками, группами наверху: сначала разрешения, затем остальное ожидание (решение владельца 19.10)
   const pm = (!qq && (filter === "act" || filter === "wait")) ? rows.filter(s => s.perm) : [];
-  const permSec = pm.length ? `<div class="lsec">${t("secPerm", {n: pm.length})}</div>` + pm.map(card).join("") : "";
+  const permSec = pm.length ? `<div class="lsec pri">${t("secPerm", {n: pm.length})}</div>` + pm.map(card).join("") : "";
   if (pm.length) rows = rows.filter(s => !s.perm);
   if (!qq && (filter === "act" || filter === "wait")){
     const w = rows.filter(s => s.group === "wait"), k = filter === "act" ? rows.filter(s => s.group === "work") : [];
-    body = permSec + (w.length ? `<div class="lsec">${t("secWait", {n: w.length})}</div>` + w.map(card).join("") : "") + (k.length ? `<div class="lsec">${t("secWork", {n: k.length})}</div>` + k.map(card).join("") : "");
+    body = permSec + (w.length ? `<div class="lsec pri">${t("secWait", {n: w.length})}</div>` + w.map(card).join("") : "") + (k.length ? `<div class="lsec sub">${t("secWork", {n: k.length})}</div>` + k.map(card).join("") : "");
   } else body = permSec + rows.map(card).join("");
   let main;
   if (rows.length || pm.length) main = body;
   else if (qq) main = `<div class="empty">${t("noResults")}</div>`;
   else if (filter === "act"){
     const recent = S.filter(s => s.group === "done").sort((a, b) => (b.updated || 0) - (a.updated || 0)).slice(0, 3);
-    main = `<div class="empty"><p>${t("emptyAct")}</p></div>` + recent.map(card).join("") + `<button class="btn pri" type="button" data-new>${t("newSession")}</button>`;
+    main = `<div class="empty live"><b class="et">${t("emptyAct")}</b><p>${t("emptyHint")}</p><button class="btn" type="button" data-new>${t("newSession")}</button></div>` + (recent.length ? `<div class="lsec">${t("done")}</div>` + recent.map(card).join("") : "");
   } else main = `<div class="empty">${t("emptyHere")}</div>`;
   listHTML($("list"), listDown() + bulk + main);
   // активный фильтр — в видимой области, с отступом 12px (без прилипания первого к краю)
@@ -1714,7 +1746,7 @@ async function loadList(){
       if (STANDALONE){ show("gate"); }
       else { listHTML($("sum"), `<span>${t("openFromTg")}</span>`); listHTML($("list"), ""); }
     } else if (data){ if (++listFails === 1) toast(t("listFail")); if (listFails >= 2) renderList(); }  // тост один раз за обрыв, дальше говорит строка «Нет связи» (Fable Н2)
-    else { listHTML($("list"), `<div class="empty"><p>${t("listFail")}</p><button class="btn" type="button" data-retry-list>${t("retry")}</button></div>`); }
+    else { listHTML($("list"), `<div class="empty live err" role="alert"><b class="et">${t("listFail")}</b><p>${t("listFailHint")}</p><button class="btn pri" type="button" data-retry-list>${t("retry")}</button><p class="retry-note">${esc(t("listRetryAuto", {t: new Date().toLocaleTimeString(LOC(), {hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23"})}))}</p></div>`); }  // опрос списка (poll) повторяет сам; здесь — время последней попытки
   }
 }
 $("list").addEventListener("click", e => { if (e.target.closest("[data-retry-list]")) loadList(); });
@@ -2779,7 +2811,7 @@ function quotaPaint(q){
   (q.rows || []).forEach(r => rows.push({id: r.id, title: r.title, sub: [r.sub, r.reset ? t("until", {t: r.reset}) : ""].filter(Boolean).join(" · "), pct: r.pct, hot: r.hot}));
   // «+» выносит строку плиткой в шапку рядом с Claude (только строки с процентом); Claude там всегда
   const pin = r => r.id == null || r.pct == null ? `<span class="qpin-x"></span>`
-    : `<button class="iconbtn qpin" type="button" data-pin="${esc(r.id)}" aria-pressed="${pins.includes(r.id)}" aria-label="${esc(t("qPin", {n: r.title + (r.sub ? " " + r.sub : "")}))}"><svg width="20" height="20" aria-hidden="true"><use href="#i-${pins.includes(r.id) ? "check" : "plus"}"/></svg></button>`;
+    : `<span class="qpw"><button class="iconbtn qpin" type="button" data-pin="${esc(r.id)}" aria-pressed="${pins.includes(r.id)}" aria-label="${esc(t("qPin", {n: r.title + (r.sub ? " " + r.sub : "")}))}"><svg width="20" height="20" aria-hidden="true"><use href="#i-${pins.includes(r.id) ? "check" : "plus"}"/></svg></button><small class="qpc">${t(pins.includes(r.id) ? "qPinned" : "qPinCap")}</small></span>`;
   listHTML($("q-rows"), rows.map(r => `<div class="qr"><span><span class="bn">${esc(r.title)}</span>${r.sub ? `<span class="bm">${esc(r.sub)}</span>` : ""}</span><span class="qp${r.hot || r.pct >= 85 ? " hot" : ""}">${pct(r.pct)}</span>${pin(r)}</div>`).join(""));
   const upd = q.updated || c.updated || 0;  // the oldest shown data: the status file's mtime, Claude's time only without rows
   $("q-at").textContent = !rows.length ? t("qEmpty") : q.next_at && q.next_at > Date.now() / 1000 && upd ? t("qNext", {t: hm(upd), n: hm(q.next_at)}) : upd ? t("qAt", {t: hm(upd)}) : "";
@@ -2799,7 +2831,7 @@ document.addEventListener("click", e => { if (e.target.closest("#lab-q, #quota")
 document.addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === " ") && e.target.closest && e.target.closest("#lab-q")){ e.preventDefault(); openQuota(); } });
 $("q-rows").addEventListener("click", async e => {
   const b = e.target.closest("[data-pin]"); if (!b || b.disabled) return;
-  const on = b.getAttribute("aria-pressed") !== "true", mark = v => { b.setAttribute("aria-pressed", v); b.querySelector("use").setAttribute("href", v ? "#i-check" : "#i-plus"); };
+  const on = b.getAttribute("aria-pressed") !== "true", mark = v => { b.setAttribute("aria-pressed", v); b.querySelector("use").setAttribute("href", v ? "#i-check" : "#i-plus"); const c = b.parentNode.querySelector(".qpc"); if (c) c.textContent = t(v ? "qPinned" : "qPinCap"); };
   b.disabled = true; haptic(); mark(on);  // отклик сразу, не после ответа сервера
   try{ quotaPaint(await api("quota/pins", {id: b.dataset.pin, on})); loadList(); }
   catch(err){ b.disabled = false; mark(!on); toast(t("qErr")); }
@@ -3078,6 +3110,7 @@ function mainButton(){
     if (view === "list"){ f.hidden = true; }
     else if (view === "new"){ f.hidden = false; f.textContent = t("start"); f.disabled = !$("n-text").value.trim(); }
     else f.hidden = true;
+    $("fab-hint").hidden = f.hidden || !f.disabled;
     return;
   }
   const mb = tg.MainButton; mb.offClick(onMain);

@@ -193,7 +193,7 @@ def select(page, key, motion, keyboard=False):
     expected = sorted(row["id"] for row in rows if row["group"] in groups)
     actual = sorted(page.locator("#list .card").evaluate_all("es=>es.map(e=>e.dataset.id)"))
     check(actual == expected, f"{key}: filtered cards: {actual}, expected {expected}")
-    expect(item.locator(".n")).to_have_text(str(len(expected)))
+    expect(item.locator(".n")).to_have_text(str(len(expected)) if expected else "")  # a zero count is hidden (UI audit #7)
     if expected:
         clearance(page)
     else:

@@ -45,7 +45,7 @@ def form(page, lang):
     chips = page.locator("#n-dirs .chip")
     expect(chips).to_have_count(2)  # default and «other», no list of suggested folders
     expect(chips.nth(0)).to_have_attribute("aria-pressed", "true")
-    expect(chips.nth(1)).to_have_text("Другая" if lang == "ru" else "Other")
+    expect(chips.nth(1)).to_have_text("Другая папка" if lang == "ru" else "Other folder")
     expect(page.locator("#n-other")).to_be_hidden()
     # text does not survive a reopen
     page.locator("#n-text").fill("left behind")

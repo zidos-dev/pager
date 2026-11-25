@@ -91,7 +91,7 @@
       var b=its[i], n=c.querySelector(".n"), txt=c.firstChild&&c.firstChild.nodeType===3?c.firstChild.nodeValue:c.textContent;
       var tEl=b.querySelector(".t"), nEl=b.querySelector(".n");
       if(tEl.textContent!==txt) tEl.textContent=txt;
-      var nv=n?n.textContent:""; if(nEl.textContent!==nv) nEl.textContent=nv;
+      var nv=n?n.textContent:""; if(nv==="0") nv="";  /* нулевой счётчик не показываем: подпись остаётся */ if(nEl.textContent!==nv) nEl.textContent=nv;
       var p=c.getAttribute("aria-pressed")==="true"; b.setAttribute("aria-pressed",p?"true":"false"); if(p) sel=b;
     });
     cap.classList.toggle("lf-empty",!its.length);
@@ -481,7 +481,8 @@
       return;
     }
     /* старт: лист за краем, затем въезд */
-    S.sheet.style.transition="none"; S.sheet.style.transform="translate3d(0,"+hiddenY()+"px,0)"; S.y=hiddenY();
+    S.sheet.style.transition="none"; S.sheet.style.transform=reduce()?"none":"translate3d(0,"+hiddenY()+"px,0)"; S.y=hiddenY();
+    if(reduce()) S.sheet.style.opacity="0";  // reduced motion: the sheet fades in place, no travel
     paintProgress(1,false);
     void S.sheet.offsetHeight;
     clearTimeout(S.showT);
@@ -521,7 +522,7 @@
     S.scrim.style.transition=t; S.scrim.style.opacity=String(clamp(1-p*1.15,0,1));
     var po=clamp((p-.55)/.45,0,1);
     S.pill.style.transition=anim?"opacity 240ms "+tok("--m-fade")+", transform "+(reduce()?120:ms("--m-state-t",302))+"ms "+tok("--m-state"):"none";
-    S.pill.style.opacity=String(po); S.pill.style.transform="translate3d(0,"+(1-po)*14+"px,0)";
+    S.pill.style.opacity=String(po); S.pill.style.transform=reduce()?"none":"translate3d(0,"+(1-po)*14+"px,0)";
   }
   function go(state,anim,quick){
     if(!S.sheet) return;
@@ -529,8 +530,14 @@
     S.state=state; S.root.dataset.state=state;
     var y=state==="open"?0:hiddenY(); S.y=y;
     var dur=reduce()?120:(state==="open"?ms("--m-sheet-t",482):(quick?ms("--m-sheet-out-t",355):ms("--m-sheet-out-t",355)));
-    S.sheet.style.transition=anim?"transform "+dur+"ms "+(reduce()?"linear":tok("--m-sheet")):"none";
-    S.sheet.style.transform="translate3d(0,"+y+"px,0)";
+    if(reduce()){  // only a short fade: no travel (reduced-motion-honest)
+      S.sheet.style.transition=anim?"opacity 120ms linear":"none";
+      S.sheet.style.transform="none"; S.sheet.style.opacity=state==="open"?"1":"0"; S.sheet.style.pointerEvents=state==="open"?"":"none";
+    } else {
+      S.sheet.style.opacity=""; S.sheet.style.pointerEvents="";
+      S.sheet.style.transition=anim?"transform "+dur+"ms "+tok("--m-sheet"):"none";
+      S.sheet.style.transform="translate3d(0,"+y+"px,0)";
+    }
     paintProgress(state==="open"?0:1,anim);
     if(state==="pill") try{ D.activeElement&&S.sheet.contains(D.activeElement)&&D.activeElement.blur(); }catch(e){}
     placePill();
@@ -893,6 +900,7 @@
   }
   Counter.prototype.set=function(v,instant){
     var n=Math.max(0,Math.min(999,Math.round(v))),dg=[Math.floor(n/100)%10,Math.floor(n/10)%10,n%10],now=instant||reduced();
+    if(now) this.host.classList.add("lqn-snap");  // мгновенная установка: колонка не растёт по ширине на первом показе (соседние цифры не ползут, motion-jank «откат x»)
     for(var c=0;c<3;c++){
       var col=this.cols[c],blank=(c===0&&n<100)||(c===1&&n<10),idx=blank?0:dg[c]+1,s=col.s;
       col.d.classList.toggle("z",blank);
@@ -905,6 +913,7 @@
       if(now||Math.abs(from-to)<.05)continue;
       s.animate([{transform:"translateY("+from+"%)"},{transform:"translateY("+to+"%)"}],{duration:DUR,delay:c*STAG,easing:ease(),fill:"backwards"});
     }
+    if(now){ void this.host.offsetWidth; this.host.classList.remove("lqn-snap"); }
     this.val=n;
   };
   function level(v){return v>=85?"hot":v>=60?"warn":"";}

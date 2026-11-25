@@ -2,20 +2,20 @@
 :root{
   --mn-spring:linear(0.0, 0.022, 0.081, 0.164, 0.263, 0.37, 0.477, 0.581, 0.678, 0.766, 0.842, 0.907, 0.96, 1.003, 1.035, 1.057, 1.072, 1.081, 1.083, 1.082, 1.078, 1.071, 1.063, 1.054, 1.045, 1.036, 1.028, 1.021, 1.014, 1.008, 1.004, 1.0, 0.997, 0.995, 0.994, 0.993, 1);
   --mn-t:430ms;
-  --mn-bg:rgba(255,255,255,.96);
+  --mn-bg:rgb(255,255,255);
   --mn-blur:blur(40px) saturate(160%);
   --mn-hl:color-mix(in srgb,var(--glass-ink) 9%,transparent);
   --mn-red:var(--tg-theme-destructive-text-color,var(--perm-danger));
   --mn-dim:rgba(0,0,0,.14);
 }
-html[data-lab-theme="dark"]{--mn-dim:rgba(0,0,0,.28);--mn-bg:rgba(32,32,36,.95)}
+html[data-lab-theme="dark"]{--mn-dim:rgba(0,0,0,.28);--mn-bg:rgb(32,32,36)}
 .mn-root{position:fixed;inset:0;z-index:60;font-family:var(--font,-apple-system,BlinkMacSystemFont,"SF Pro Text",Roboto,"Segoe UI",system-ui,sans-serif)}
 .mn-root[hidden]{display:none}
 .mn-catch{position:absolute;inset:0;background:transparent;touch-action:none}
 .mn-back{position:absolute;inset:0;pointer-events:none;opacity:0;transition:opacity var(--m-exit-t) var(--m-exit)}
 .mn-on .mn-back{opacity:1;transition:opacity 200ms var(--m-fade)}
 .mn-back{background:var(--mn-dim);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
-.mn-clone{position:absolute;margin:0;padding:0;pointer-events:auto;color:var(--link);background:transparent;border:0;display:grid;place-items:center;border-radius:50%}
+.mn-clone{position:absolute;margin:0;padding:0;pointer-events:auto;color:var(--ink);background:var(--panel);border:0;display:grid;place-items:center;border-radius:50%}
 .mn-clone svg{display:block}
 html.mn-opening #s-more,html.mn-opening #list-more{opacity:0}
 .mn-menu{position:absolute;width:min(250px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow-y:auto;overscroll-behavior:contain;transform-origin:var(--mn-ox,100%) var(--mn-oy,0);transform:scale(.5);display:flex;flex-direction:column;gap:0;transition:transform var(--m-exit-t) var(--m-exit);color:var(--glass-ink)}
