@@ -810,6 +810,8 @@ class Config:
         except ValueError:
             self.webapp_port = 18795
         self.webapp_dev = get("CC_WEBAPP_DEV") == "1"
+        self.local_api_token_file = get("CC_LOCAL_API_TOKEN_FILE") or os.path.join(
+            os.path.dirname(self.state_path), "local-api.token")
         self.webapp_url_env = (get("CC_WEBAPP_URL") or "").strip()
         self.tunnel_file = get("CC_TUNNEL_FILE", os.path.join(home, ".local/state/zidos-pager/tunnel-url"))
         self.webapp_static = get("CC_WEBAPP_STATIC", os.path.join(os.path.dirname(os.path.abspath(__file__)),
@@ -12997,6 +12999,7 @@ class WebServer:
         handler.timeout = io_timeout  # socket with a timeout: slow clients do not hold a thread forever
         self.httpd = BoundedHTTPServer((host, port), handler, max_handlers)
         self.port = self.httpd.server_address[1]
+        self.local_token = secrets.token_urlsafe(32)
 
     def csp_for(self, path, data):
         """CSP for HTML: sha256 hashes of inline <script> (cached by file mtime and size)."""
@@ -13018,12 +13021,37 @@ class WebServer:
         self._csp_cache[path] = (key, csp)
         return csp
 
+    def _write_local_token(self):
+        """Fresh per-start token for neighbour processes, 0600 from creation; best effort."""
+        path = self.bot.cfg.local_api_token_file
+        tmp = "%s.%d.tmp" % (path, os.getpid())
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w") as f:
+                f.write(self.local_token)
+            os.replace(tmp, path)
+        except OSError as e:
+            log("local api token not written: %s" % e)
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
     def start(self):
+        self._write_local_token()
         threading.Thread(target=self.httpd.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True).start()
 
     def stop(self):
         self.httpd.shutdown()
         self.httpd.server_close()
+        try:
+            with open(self.bot.cfg.local_api_token_file) as f:
+                ours = f.read() == self.local_token
+            if ours:
+                os.unlink(self.bot.cfg.local_api_token_file)
+        except OSError:
+            pass
 
     def _handler(self):
         srv = self
@@ -13084,6 +13112,11 @@ class WebServer:
                         and self.headers.get("X-Dev") == "1"
                         and not has_proxy_headers(self.headers)
                         and bot.cfg.allowed):
+                    return sorted(bot.cfg.allowed)[0]
+                m = re.fullmatch(r"Bearer (\S+)", self.headers.get("Authorization", ""))
+                if (m and self.client_address[0] == "127.0.0.1" and bot.cfg.allowed
+                        and not any(self.headers.get(h) for h in ("Cf-Connecting-Ip", "X-Forwarded-For", "Cf-Ray"))
+                        and hmac.compare_digest(m.group(1).encode(), srv.local_token.encode())):
                     return sorted(bot.cfg.allowed)[0]
                 user = verify_init_data(self.headers.get("X-Tg-Init-Data", ""), bot.cfg.token, time.time())
                 if user and user["id"] in bot.cfg.allowed:

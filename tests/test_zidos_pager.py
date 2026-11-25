@@ -3045,6 +3045,23 @@ class WebAuthStaticTests(unittest.TestCase):
         self.assertEqual(st, 200)
         self.assertIn("sessions", obj)
 
+    def test_local_api_bearer_token(self):
+        w = WebEnv(self)
+        path = w.e.cfg.local_api_token_file
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+        tok = open(path).read()
+        self.assertEqual(tok, w.srv.local_token)
+        ok = {"Authorization": "Bearer " + tok}
+        st, obj, _ = w.req("GET", "/api/sessions", headers=ok, auth=False)
+        self.assertEqual(st, 200)
+        self.assertIn("sessions", obj)
+        for h in ({"Authorization": "Bearer nope"}, {"Authorization": "Bearer"},
+                  dict(ok, **{"Cf-Connecting-Ip": "1.2.3.4"}), dict(ok, **{"X-Forwarded-For": "1.2.3.4"}),
+                  dict(ok, **{"Cf-Ray": "abc"})):
+            self.assertEqual(w.req("GET", "/api/sessions", headers=h, auth=False)[0], 401, h)
+        w.srv.stop()
+        self.assertFalse(os.path.exists(path))
+
     def test_served_page_versions_its_own_assets(self):
         w = WebEnv(self)
         with open(os.path.join(w.static, "index.html"), "w") as f:
