@@ -91,6 +91,7 @@ html #lab-fcap.lf-empty{opacity:0;pointer-events:none}
   touch-action:none;
 }
 #lab-fcap .lf-item>span.l{display:flex;flex-direction:column;align-items:center;gap:2px;flex:none;width:max-content;scale:1;transition:scale var(--m-press-t) var(--m-press)}
+#lab-fcap .lf-item .n:empty{min-height:24px}  /* пустой нуль держит высоту: подписи вкладок на одной линии */
 #lab-fcap .lf-item .n{font-size:20px;line-height:24px;font-variant-numeric:tabular-nums;font-weight:650}
 #lab-fcap .lf-item .t{max-width:100%;font-size:12px;line-height:16px;font-weight:500;white-space:nowrap}
 #lab-fcap .lf-item.lf-on{color:var(--lab-lime-ink)}
@@ -113,7 +114,7 @@ html #lab-fcap.lf-empty{opacity:0;pointer-events:none}
 /* --lo-rr: 1 — скругление экрана включено (всё движение); 1→0 только после полного раскрытия, 0→1 в начале свёртки */
 @property --lo-rr{syntax:"<number>";inherits:true;initial-value:1}
 
-html #lo-dim{position:fixed;inset:0;z-index:9;background:#000;pointer-events:none;opacity:0}
+html #lo-dim{position:fixed;inset:0;z-index:9;background:var(--veil-solid,#000);pointer-events:none;opacity:0}
 html.lo-on #lo-dim{opacity:calc(var(--lo-p) * .28)}
 html.lo-on.lo-rest #lo-dim{opacity:0}
 
@@ -192,12 +193,13 @@ html[data-lab-theme="dark"] .lab-ask-scrim{background:rgba(0,0,0,.3)}
 .lab-ask-root.scrolls .lab-ask-list{touch-action:pan-y}
 .lab-ask-opt{display:flex;align-items:center;gap:14px;width:100%;min-height:56px;padding:9px 16px;border-radius:18px;text-align:left;-webkit-user-select:none;user-select:none;
   background:color-mix(in srgb,var(--glass-ink) 7%,transparent);color:inherit;font:inherit;
-  transform:scale(1);transition:transform var(--m-state-t,302ms) var(--m-state),background-color var(--m-fade-t,180ms) var(--m-fade),color 180ms var(--m-fade),box-shadow 120ms var(--m-fade);
+  transform:scale(1);transition:transform var(--m-state-t,302ms) var(--m-state),background-color var(--m-fade-t,180ms) var(--m-fade),color 180ms var(--m-fade);
   animation:lab-ask-in var(--m-reveal-t,284ms) var(--m-reveal) both;animation-delay:180ms}  /* варианты вместе: без ступенчатости (designkit-owner) */
 /* смена шага на месте: лист не въезжает, варианты не выезжают заново — содержимое проявляется целиком (layers.js build/stepFrom) */
 .lab-ask-root.step .lab-ask-opt{animation:none}
 @keyframes lab-ask-in{from{opacity:0;transform:translate3d(0,10px,0)}to{opacity:1;transform:none}}
-.lab-ask-opt.pressed{box-shadow:inset 0 0 0 999px var(--press);transition-duration:120ms}  /* заливка тоном, как у карточек списка */
+.lab-ask-opt.pressed{background:color-mix(in srgb,var(--glass-ink) 25%,transparent);transition-duration:120ms}  /* тон нажатия фоном (тень в transition у travel запрещена) */
+.lab-ask-opt.picked.pressed{background:color-mix(in srgb,var(--lab-lime) 80%,var(--lab-lime-ink))}
 .lab-ask-mk{flex:none;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font-size:14px;font-weight:650;font-variant-numeric:tabular-nums;
   background:color-mix(in srgb,var(--glass-ink) 9%,transparent);transition:background-color 160ms var(--m-fade),color 160ms var(--m-fade)}
 .lab-ask-tx{min-width:0;display:flex;flex-direction:column;gap:1px}
@@ -323,6 +325,7 @@ html .lq.quiet:not([hidden]){display:flex;align-items:center;min-height:44px;mar
 /* M3: на перекате край разряда растворяется, а не режет цифру */
 .lqd{-webkit-mask-image:linear-gradient(transparent,#000 10%,#000 90%,transparent);mask-image:linear-gradient(transparent,#000 10%,#000 90%,transparent)}
 .lqd.z{width:0}
+.lqn-snap .lqd{transition:none}
 .lqs{display:block;will-change:transform}
 .lqs>b{display:block;height:1.1em;font-weight:inherit}
 /* строка в сессии */

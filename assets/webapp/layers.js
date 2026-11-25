@@ -91,7 +91,7 @@
       var b=its[i], n=c.querySelector(".n"), txt=c.firstChild&&c.firstChild.nodeType===3?c.firstChild.nodeValue:c.textContent;
       var tEl=b.querySelector(".t"), nEl=b.querySelector(".n");
       if(tEl.textContent!==txt) tEl.textContent=txt;
-      var nv=n?n.textContent:""; if(nEl.textContent!==nv) nEl.textContent=nv;
+      var nv=n?n.textContent:""; if(nv==="0") nv="";  /* нулевой счётчик не показываем: подпись остаётся */ if(nEl.textContent!==nv) nEl.textContent=nv;
       var p=c.getAttribute("aria-pressed")==="true"; b.setAttribute("aria-pressed",p?"true":"false"); if(p) sel=b;
     });
     cap.classList.toggle("lf-empty",!its.length);
@@ -900,6 +900,7 @@
   }
   Counter.prototype.set=function(v,instant){
     var n=Math.max(0,Math.min(999,Math.round(v))),dg=[Math.floor(n/100)%10,Math.floor(n/10)%10,n%10],now=instant||reduced();
+    if(now) this.host.classList.add("lqn-snap");  // мгновенная установка: колонка не растёт по ширине на первом показе (соседние цифры не ползут, motion-jank «откат x»)
     for(var c=0;c<3;c++){
       var col=this.cols[c],blank=(c===0&&n<100)||(c===1&&n<10),idx=blank?0:dg[c]+1,s=col.s;
       col.d.classList.toggle("z",blank);
@@ -912,6 +913,7 @@
       if(now||Math.abs(from-to)<.05)continue;
       s.animate([{transform:"translateY("+from+"%)"},{transform:"translateY("+to+"%)"}],{duration:DUR,delay:c*STAG,easing:ease(),fill:"backwards"});
     }
+    if(now){ void this.host.offsetWidth; this.host.classList.remove("lqn-snap"); }
     this.val=n;
   };
   function level(v){return v>=85?"hot":v>=60?"warn":"";}
