@@ -7562,6 +7562,10 @@ class Bot:
                 rec["late"], rec["nmedia"] = True, 0
             self._resp_queue.append(rec)
             handled[:] = (handled + [m.get("message_id")])[-200:]
+            # the queue is memory only: kept until answered, so a restart replays it (responder_replay)
+            missed = self.store.data.setdefault("resp_missed", [])
+            missed[:] = ([x for x in missed if x.get("message_id") != m.get("message_id")] + [m])[-30:]
+            self.store.save()
         try:  # seen at once: the answer may take a while
             self.tg_chat.call("setMessageReaction", {"chat_id": self.cfg.responder_chat, "message_id": m.get("message_id"),
                                                      "reaction": [{"type": "emoji", "emoji": "👀"}]})
@@ -8339,6 +8343,12 @@ class Bot:
             rec, self._resp_busy = self._resp_busy, None
         if rec is None:
             return
+        missed = self.store.data.get("resp_missed")
+        if missed and rec.get("mid"):  # answered: no replay after a restart
+            missed[:] = [x for x in missed if x.get("message_id") != rec["mid"]]
+            if not missed:
+                self.store.data.pop("resp_missed")
+            self.store.save()
         if rec.get("bl") and not rec.get("parked"):  # decided by the owner and answered; a failure stays in the backlog
             it = self.backlog_set(rec["bl"], "done" if text is not None else "open")
             if text is None and it:
