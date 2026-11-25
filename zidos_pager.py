@@ -10,6 +10,7 @@ import email.policy
 import fnmatch
 import hashlib
 import hmac
+import io
 import json
 import mimetypes
 import os
@@ -1923,6 +1924,37 @@ def file_ok(raw, home):
     except OSError:
         return None
     return (p, size) if size <= FILE_MAX else None
+
+
+PROXY_HEADERS = ("Cf-Connecting-Ip", "X-Forwarded-For", "Cf-Ray")
+
+
+def has_proxy_headers(headers):
+    """True if the request came through a proxy: by presence of the header, even an empty or duplicated one."""
+    return any(h in headers for h in PROXY_HEADERS)
+
+
+class DeadlineRaw(io.RawIOBase):
+    """Socket reader with a total deadline per request (not per recv): a trickling client cannot hold a slot."""
+
+    def __init__(self, sock, io_timeout):
+        self.sock, self.io_timeout, self.deadline = sock, io_timeout, None
+
+    def readable(self):
+        return True
+
+    def readinto(self, b):
+        left = None if self.deadline is None else self.deadline - time.monotonic()
+        if left is not None and left <= 0:
+            raise TimeoutError("request deadline")
+        t = self.io_timeout
+        if left is not None:
+            t = min(t, left) if t else left
+        self.sock.settimeout(t)
+        try:
+            return self.sock.recv_into(b)
+        finally:
+            self.sock.settimeout(self.io_timeout)
 
 
 def client_ip(peer, cf_ip):
@@ -5370,7 +5402,7 @@ class Bot:
         self.names_busy = False
         self.last_full = None
         self._sub_cache = {}
-        self.login_attempts = {}
+        self.login_attempts, self._login_lock = {}, threading.Lock()
         self._vapid = None
         self.webapp_touch = {}
         self.chat_username = None  # the @name the shared chat addresses (the chat bot, or this bot without one)
@@ -10909,9 +10941,19 @@ class Bot:
             if first:  # the same send again: wait for the first try's outcome (it may still be pasting) and answer with it
                 first[1].wait(SEND_KEY_WAIT)
                 log("webapp send %s: duplicate key, not pasted again" % sid)
-                return dict(first[2][0] if first[2] else {"ok": True, "error": None, "code": None}, dup=True)
+                # the first try is still running (wait timed out): do not claim a delivery nobody has seen
+                return dict(first[2][0] if first[2] else {"ok": False, "error": _t("Not sent, try again"), "code": "pending"}, dup=True)
         self.webapp_touch[sid] = self.clock()
-        ok, err = self.deliver(uid, sid, text, origin="webapp")
+        try:
+            ok, err = self.deliver(uid, sid, text, origin="webapp")
+        except BaseException:
+            if key:  # deliver blew up: free the key and wake the waiting retries with an error
+                with self._send_keys_lock:
+                    ent = self._send_keys.pop(key, None)
+                if ent:
+                    ent[2].append({"ok": False, "error": _t("Not sent, try again"), "code": "error"})
+                    ent[1].set()
+            raise
         if key:
             with self._send_keys_lock:
                 ent = self._send_keys[key] if ok else self._send_keys.pop(key)  # not delivered: a later retry must really send
@@ -11159,14 +11201,15 @@ class Bot:
 
     def api_login(self, ip, token, ua=""):
         now = self.clock()
-        for k in [k for k, v in self.login_attempts.items() if not v or now - v[-1] >= 60]:
-            del self.login_attempts[k]  # the dict must not grow with every address ever seen
-        tries = [t for t in self.login_attempts.get(ip, []) if now - t < 60]
-        if len(tries) >= LOGIN_ATTEMPTS:
+        with self._login_lock:  # handler threads share the dict
+            for k in [k for k, v in self.login_attempts.items() if not v or now - v[-1] >= 60]:
+                del self.login_attempts[k]  # the dict must not grow with every address ever seen
+            tries = [t for t in self.login_attempts.get(ip, []) if now - t < 60]
+            if len(tries) >= LOGIN_ATTEMPTS:
+                self.login_attempts[ip] = tries
+                return 429, {"error": "rate"}
+            tries.append(now)
             self.login_attempts[ip] = tries
-            return 429, {"error": "rate"}
-        tries.append(now)
-        self.login_attempts[ip] = tries
         rec = self.store.data.setdefault("logins", {}).pop(sha256_hex(token or ""), None)  # single use
         if not rec or rec["exp"] < now or rec["uid"] not in self.cfg.allowed:
             if rec:  # a token was consumed: that is state; an unknown one changes nothing
@@ -12945,11 +12988,12 @@ def version_assets(html, root):
 class WebServer:
     """Mini-app HTTP server: static files without auth, /api/* by Telegram initData or a device token."""
 
-    def __init__(self, bot, host="127.0.0.1", port=18795, static_dir=None, io_timeout=30, max_handlers=32):
+    def __init__(self, bot, host="127.0.0.1", port=18795, static_dir=None, io_timeout=30, max_handlers=32, request_deadline=60):
         self.bot = bot
         self.static_dir = static_dir or bot.cfg.webapp_static
         self._csp_cache = {}
         handler = self._handler()
+        handler.request_deadline, handler.io_timeout = request_deadline, io_timeout
         handler.timeout = io_timeout  # socket with a timeout: slow clients do not hold a thread forever
         self.httpd = BoundedHTTPServer((host, port), handler, max_handlers)
         self.port = self.httpd.server_address[1]
@@ -12991,7 +13035,29 @@ class WebServer:
 
             def log_message(self, fmt, *args):  # no bodies, no initData and no signed links
                 path = urllib.parse.urlsplit(self.path).path
-                log("webapp %s %s" % (self.command, "/f/<hidden>" if path.startswith("/f/") else path))
+                log("webapp %s %s" % (self.command, "%s<hidden>" % path[:3] if path.startswith(("/f/", "/r/")) else path))
+
+            def setup(self):
+                super().setup()
+                self._raw = DeadlineRaw(self.connection, self.io_timeout)
+                self.rfile = io.BufferedReader(self._raw)
+
+            def handle_one_request(self):
+                self._raw.deadline = time.monotonic() + self.request_deadline  # headers + body, whole request
+                super().handle_one_request()
+
+            def _bad_framing(self, method):
+                """GET/HEAD with a body, or any chunked request: the body is never read, so close the connection."""
+                te = self.headers.get("Transfer-Encoding")
+                cls = [c.strip() for c in self.headers.get_all("Content-Length") or []]
+                if method == "POST":
+                    bad = bool(te)
+                else:
+                    bad = bool(te) or any(c not in ("", "0") for c in cls)
+                if bad:
+                    self._body_read = False  # _common then sends Connection: close
+                    self._json(411 if method == "POST" else 400, {"error": "bad framing"})
+                return bad
 
             def _common(self):
                 self.send_header("X-Content-Type-Options", "nosniff")
@@ -13016,7 +13082,7 @@ class WebServer:
                 self._device = None
                 if (bot.cfg.webapp_dev and self.client_address[0] == "127.0.0.1"
                         and self.headers.get("X-Dev") == "1"
-                        and not any(self.headers.get(h) for h in ("Cf-Connecting-Ip", "X-Forwarded-For", "Cf-Ray"))
+                        and not has_proxy_headers(self.headers)
                         and bot.cfg.allowed):
                     return sorted(bot.cfg.allowed)[0]
                 user = verify_init_data(self.headers.get("X-Tg-Init-Data", ""), bot.cfg.token, time.time())
@@ -13086,6 +13152,8 @@ class WebServer:
 
             def _handle(self, method):
                 self._body_read = method != "POST"
+                if self._bad_framing(method):
+                    return
                 path = urllib.parse.urlsplit(self.path).path
                 if method == "GET" and (path == "/app" or path.startswith("/app/")):
                     return self._static(path)
@@ -13121,7 +13189,7 @@ class WebServer:
                     self._body_read = True
                     try:
                         data = json.loads(raw_login.decode("utf-8")) if raw_login else {}
-                    except ValueError:
+                    except (ValueError, RecursionError):
                         data = None
                     if not isinstance(data, dict):
                         return self._json(400, {"error": "bad json"})
@@ -13168,7 +13236,7 @@ class WebServer:
                         raw = b""
                     try:
                         body = body or (json.loads(raw.decode("utf-8")) if raw else {})
-                    except ValueError:
+                    except (ValueError, RecursionError):
                         return self._json(400, {"error": "bad json"})
                     if not isinstance(body, dict):
                         return self._json(400, {"error": "bad json"})
@@ -13195,6 +13263,8 @@ class WebServer:
 
             def do_HEAD(self):  # the mini-app's update check; only static files answer HEAD
                 path = urllib.parse.urlsplit(self.path).path
+                if self._bad_framing("HEAD"):
+                    return
                 if path == "/app" or path.startswith("/app/"):
                     self._body_read = True
                     return self._static(path)
