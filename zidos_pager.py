@@ -7703,8 +7703,9 @@ class Bot:
                 with open(self.cfg.responder_log, encoding="utf-8") as f:
                     for ln in f.readlines()[-CHAT_TAIL // 2:]:
                         d = json.loads(ln)
-                        seed += [{"who": d.get("who") or "?", "text": short(str(d.get("q") or ""), 600), "mid": None},
-                                 {"who": self.chat_name(), "text": short(str(d.get("a") or ""), 600), "mid": None}]
+                        seed.append({"who": d.get("who") or "?", "text": short(str(d.get("q") or ""), 600), "mid": None})
+                        if not d.get("skipped"):  # a dropped autoreply was never said: do not replay it as the bot's line
+                            seed.append({"who": self.chat_name(), "text": short(str(d.get("a") or ""), 600), "mid": None})
             except (OSError, ValueError):
                 pass
             self.store.data["chat_tail"] = seed
@@ -7728,6 +7729,21 @@ class Bot:
                 self.chat_tail_add(self.chat_name() + DEV_MARK, x["text"], x["mid"])
                 self.store.data["chat_tail"][-1]["dev"] = True
                 self.store.save()
+
+    def relay_after_question(self, mid):
+        """The developer already sent a `relay` message after this group question (relay.json tail).
+
+        Message ids in one chat only grow, so a tail mid above the question's was sent after it arrived.
+        ts is not the signal: older tail items have none, and a new one is stamped when relay.json is written,
+        which need not match the bot clock. A missing or unreadable file means nothing was seen."""
+        if not isinstance(mid, int):
+            return False
+        try:
+            with open(os.path.join(os.path.dirname(self.cfg.responder_log), "relay.json"), encoding="utf-8") as f:
+                tail = json.load(f).get("tail") or []
+            return any(isinstance(x, dict) and isinstance(x.get("mid"), int) and x["mid"] > mid for x in tail)
+        except (OSError, ValueError, AttributeError, TypeError):
+            return False
 
     def reply_to_bot(self, m):
         """The bot's own message a question replies to (not «someone's words»: the owner's reply stays his own)."""
@@ -8298,56 +8314,61 @@ class Bot:
         if rec.get("link") and not owner:
             out += "\n\n" + rec["link"]
         out, files = self.responder_files(out)
-        self.chat_tail_add(self.chat_name(), btn_text(out) if self.cfg.group_rich else out)
-        # the model writes markdown: send_md turns it into Telegram HTML (bold, links) like console replies
-        # links as «text (url)»: a chat answer never hides where a link goes
-        shown = re.sub(r"\[([^\]\n]+)\]\((https?://[^)\s]+)\)", r"\1 (\2)", out)
-        sent_rich = False
-        thread = rec.get("thread")
-        if self.cfg.group_rich and not rec.get("mid"):
-            shown = btn_text(shown, False)  # no message to hang the buttons on
-        if self.cfg.group_rich and len(shown) <= 30000 and (
-                any(_btn_opts(m.group(1)) for m in _RICH_BTN.finditer(shown)) or "<details" in shown
-                or re.search(r"^\s*\|?\s*:?-+:?\s*\||^\s*- \[[ xX]\] ", shown, re.M)):
-            safe = rich_safe(shown)
-            body, qs, opts = rich_buttons(safe, rec.get("mid"))
-            try:
-                res = self.tg_chat._notify(self.cfg.responder_chat, self.tg_chat.call("sendRichMessage", {
-                    "chat_id": self.cfg.responder_chat,
-                    "rich_message": {"markdown": body}, **({"reply_parameters": {
-                        "message_id": rec["mid"], "allow_sending_without_reply": True}} if rec.get("mid") else {}),
-                    **({"message_thread_id": thread} if thread else {})}), thread)
-                sent_rich = True
-                if opts and isinstance(res, dict) and res.get("message_id"):
-                    with self._resp_lock:
-                        rc = self.store.data.setdefault("rc", {})
-                        rc[str(rec["mid"])] = {"msg": res["message_id"], "md": safe, "q": qs, "picked": {}, "ts": self.clock()}
-                        for old in sorted(rc, key=lambda x: rc[x].get("ts", 0))[:-200]:
-                            del rc[old]
-                    self.store.save()
-            except TGError as e:
-                log("responder rich failed: %s" % e)
-                sent_rich = " HTTP " not in str(e)  # a timeout may have delivered it: no second answer
-        if not sent_rich:
-            try:
-                self.tg_chat.send_md(self.cfg.responder_chat, btn_text(shown) if self.cfg.group_rich else shown,
-                                     reply_to=rec["mid"], thread=thread)
-            except TGError as e:
-                log("responder reply failed: %s" % e)
-        for path in files:
-            name = os.path.basename(path)
-            try:
-                with open(path, "rb") as f:
-                    self.tg_chat.send_document(self.cfg.responder_chat, name, f.read(), thread=thread)
-                self.chat_tail_add(self.chat_name(), _t("[file %s sent]") % name)
-            except (TGError, OSError) as e:
-                log("responder file failed: %s" % type(e).__name__)
-                self.chat_tail_add(self.chat_name(), _t("[file %s was not sent]") % name)
+        # after the model is done, before anything is sent: a developer relay since this question is the answer
+        skipped = "relay" if self.relay_after_question(rec.get("mid")) else None
+        if skipped:
+            log("responder: developer answered via relay, reply dropped")
+        else:
+            self.chat_tail_add(self.chat_name(), btn_text(out) if self.cfg.group_rich else out)
+            # the model writes markdown: send_md turns it into Telegram HTML (bold, links) like console replies
+            # links as «text (url)»: a chat answer never hides where a link goes
+            shown = re.sub(r"\[([^\]\n]+)\]\((https?://[^)\s]+)\)", r"\1 (\2)", out)
+            sent_rich = False
+            thread = rec.get("thread")
+            if self.cfg.group_rich and not rec.get("mid"):
+                shown = btn_text(shown, False)  # no message to hang the buttons on
+            if self.cfg.group_rich and len(shown) <= 30000 and (
+                    any(_btn_opts(m.group(1)) for m in _RICH_BTN.finditer(shown)) or "<details" in shown
+                    or re.search(r"^\s*\|?\s*:?-+:?\s*\||^\s*- \[[ xX]\] ", shown, re.M)):
+                safe = rich_safe(shown)
+                body, qs, opts = rich_buttons(safe, rec.get("mid"))
                 try:
-                    self.tg_chat.send(self.cfg.responder_chat, _t("The file %s was not sent.") % name,
-                                      reply_to=rec["mid"], thread=thread)
-                except TGError as e2:
-                    log("responder reply failed: %s" % e2)
+                    res = self.tg_chat._notify(self.cfg.responder_chat, self.tg_chat.call("sendRichMessage", {
+                        "chat_id": self.cfg.responder_chat,
+                        "rich_message": {"markdown": body}, **({"reply_parameters": {
+                            "message_id": rec["mid"], "allow_sending_without_reply": True}} if rec.get("mid") else {}),
+                        **({"message_thread_id": thread} if thread else {})}), thread)
+                    sent_rich = True
+                    if opts and isinstance(res, dict) and res.get("message_id"):
+                        with self._resp_lock:
+                            rc = self.store.data.setdefault("rc", {})
+                            rc[str(rec["mid"])] = {"msg": res["message_id"], "md": safe, "q": qs, "picked": {}, "ts": self.clock()}
+                            for old in sorted(rc, key=lambda x: rc[x].get("ts", 0))[:-200]:
+                                del rc[old]
+                        self.store.save()
+                except TGError as e:
+                    log("responder rich failed: %s" % e)
+                    sent_rich = " HTTP " not in str(e)  # a timeout may have delivered it: no second answer
+            if not sent_rich:
+                try:
+                    self.tg_chat.send_md(self.cfg.responder_chat, btn_text(shown) if self.cfg.group_rich else shown,
+                                         reply_to=rec["mid"], thread=thread)
+                except TGError as e:
+                    log("responder reply failed: %s" % e)
+            for path in files:
+                name = os.path.basename(path)
+                try:
+                    with open(path, "rb") as f:
+                        self.tg_chat.send_document(self.cfg.responder_chat, name, f.read(), thread=thread)
+                    self.chat_tail_add(self.chat_name(), _t("[file %s sent]") % name)
+                except (TGError, OSError) as e:
+                    log("responder file failed: %s" % type(e).__name__)
+                    self.chat_tail_add(self.chat_name(), _t("[file %s was not sent]") % name)
+                    try:
+                        self.tg_chat.send(self.cfg.responder_chat, _t("The file %s was not sent.") % name,
+                                          reply_to=rec["mid"], thread=thread)
+                    except TGError as e2:
+                        log("responder reply failed: %s" % e2)
         if owner:
             for uid in sorted(self.cfg.allowed):
                 try:
@@ -8357,8 +8378,11 @@ class Bot:
         try:
             os.makedirs(os.path.dirname(self.cfg.responder_log), mode=0o700, exist_ok=True)
             with open(self.cfg.responder_log, "a", encoding="utf-8") as f:
-                f.write(json.dumps({"ts": time.time(), "from": rec["from"], "who": rec["who"], "q": rec["q"],
-                                    "a": out, "owner": owner}, ensure_ascii=False) + "\n")
+                row = {"ts": time.time(), "from": rec["from"], "who": rec["who"], "q": rec["q"],
+                       "a": out, "owner": owner}
+                if skipped:
+                    row["skipped"] = skipped
+                f.write(json.dumps(row, ensure_ascii=False) + "\n")
         except OSError as e:
             log("responder log failed: %s" % type(e).__name__)
         self.responder_next()
@@ -13299,7 +13323,10 @@ def relay_main(cfg, argv):
     tail = [x for x in (old.get("tail") if isinstance(old, dict) else None) or [] if isinstance(x, dict)]
     mids.append(r.get("message_id"))  # replies to this message are the answers (not to the one it replies to)
     if r.get("message_id"):  # the group bot puts it into its chat tail: it must not contradict what was said here
-        tail = (tail + [{"mid": r["message_id"], "text": short(text, 600)}])[-CHAT_TAIL:]
+        item = {"mid": r["message_id"], "text": short(text, 600)}
+        if "ts" not in item:  # new items only; an older tail entry without ts is left as it was
+            item["ts"] = time.time()
+        tail = (tail + [item])[-CHAT_TAIL:]
     with open(path, "w", encoding="utf-8") as f:
         json.dump({"mids": [x for x in mids if x], "until": until, "to": a.to, "tail": tail}, f)
     print("relay: sent, message %s" % r.get("message_id"))

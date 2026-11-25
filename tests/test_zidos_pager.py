@@ -3895,7 +3895,7 @@ class HistoryParseTests(unittest.TestCase):
         with open(log, "w") as f:
             f.write(json.dumps({"who": "Анна", "from": 5}) + "\n")
         with open(os.path.join(td.name, "relay.json"), "w") as f:
-            json.dump({"mids": [55, 62], "until": time.time() + 3600}, f)
+            json.dump({"mids": [55, 62], "until": time.time() + 3600, "tail": [{"mid": 62, "text": "раньше"}]}, f)
         txt = os.path.join(td.name, "t.txt")
         with open(txt, "w") as f:
             f.write("Анна, вопрос")
@@ -3906,7 +3906,9 @@ class HistoryParseTests(unittest.TestCase):
         with open(os.path.join(td.name, "relay.json")) as f:
             rj = json.load(f)
         self.assertEqual(rj["mids"], [55, 62, 72])  # not 65: that is Anna's own message
-        self.assertEqual(rj["tail"], [{"mid": 72, "text": "Анна, вопрос"}])  # the group bot puts it into its chat tail
+        self.assertEqual(rj["tail"][0], {"mid": 62, "text": "раньше"})  # an old item without ts is left as it was
+        self.assertEqual({k: rj["tail"][1][k] for k in ("mid", "text")}, {"mid": 72, "text": "Анна, вопрос"})
+        self.assertIsInstance(rj["tail"][1]["ts"], float)  # a new relay message is stamped when it is written
         self.assertIn('tg://user?id=5', sent[0][0])
         self.assertEqual(sent[0][1]["reply_to"], 65)
         self.assertNotEqual(cc.relay_main(cfg, ["--to", "Кто-то", txt]), 0)  # an unknown addressee is never guessed
@@ -11541,6 +11543,65 @@ class ChatBotTests(unittest.TestCase):
         p = fake.calls("session.send")[-1]["text"]
         self.assertIn("сервер выключен", p)
         self.assertNotIn("(sent by the developer): сервер выключен", p)
+
+    def _write_relay(self, e, tail):
+        d = os.path.dirname(e.bot.cfg.responder_log)
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "relay.json"), "w", encoding="utf-8") as f:
+            json.dump({"mids": [x["mid"] for x in tail], "until": e.bot.clock() + 3600, "tail": tail}, f)
+
+    def _resp_rows(self, e):
+        with open(e.bot.cfg.responder_log, encoding="utf-8") as f:
+            return [json.loads(x) for x in f if x.strip()]
+
+    def test_relay_after_the_question_drops_the_autoreply(self):
+        e, fake = self.env()
+        e.bot.chat_update(gmsg("@sf_chat_bot сервер включён?", mid=140))
+        self._write_relay(e, [{"mid": 141, "text": "Денис, сервер живой", "ts": e.bot.clock()}])
+        with mock.patch.object(cc, "log") as logged:
+            self._finish(e, "нет, выключен")
+        logged.assert_any_call("responder: developer answered via relay, reply dropped")
+        self.assertEqual(self._group_answers(e), [])
+        self.assertEqual(self._resp_rows(e)[-1]["skipped"], "relay")
+        self.assertNotIn("нет, выключен", " ".join(x["text"] for x in e.bot.store.data.get("chat_tail", [])))
+        e.bot.chat_update(gmsg("спасибо", mid=142))  # the relay still joins the tail on the next group message
+        self.assertTrue(any(x.get("mid") == 141 and x.get("dev") for x in e.bot.store.data["chat_tail"]))
+
+    def test_relay_before_the_question_keeps_the_autoreply(self):
+        e, fake = self.env()
+        self._write_relay(e, [{"mid": 130, "text": "Денис, сервер живой", "ts": e.bot.clock()}])
+        e.bot.chat_update(gmsg("@sf_chat_bot сервер включён?", mid=140))
+        self._finish(e, "да, живой")
+        replies = self._group_answers(e)
+        self.assertEqual(len(replies), 1)
+        self.assertIn("да, живой", replies[0]["text"])
+        self.assertNotIn("skipped", self._resp_rows(e)[-1])
+
+    def test_autoreply_is_sent_when_relay_json_is_missing(self):
+        e, fake = self.env()
+        e.bot.chat_update(gmsg("@sf_chat_bot вопрос", mid=140))
+        self._finish(e, "ответ")
+        self.assertEqual(len(self._group_answers(e)), 1)
+        self.assertNotIn("skipped", self._resp_rows(e)[-1])
+        with open(os.path.join(os.path.dirname(e.bot.cfg.responder_log), "relay.json"), "w", encoding="utf-8") as f:
+            f.write("{")  # unreadable: same as no file
+        e.bot.chat_update(gmsg("@sf_chat_bot ещё", mid=141))
+        self._finish(e, "ещё ответ")
+        self.assertEqual(len(self._group_answers(e)), 2)
+        self.assertNotIn("skipped", self._resp_rows(e)[-1])
+
+    def test_relay_tail_without_ts_does_not_break(self):
+        e, fake = self.env()
+        self._write_relay(e, [{"mid": 130, "text": "раньше"}])  # old tail item: mid and text, no ts
+        e.bot.chat_update(gmsg("@sf_chat_bot вопрос", mid=140))
+        self._finish(e, "первый")
+        self.assertEqual(len(self._group_answers(e)), 1)
+        self.assertNotIn("skipped", self._resp_rows(e)[-1])
+        self._write_relay(e, [{"mid": 130, "text": "раньше"}, {"mid": 151, "text": "уже ответил"}])
+        e.bot.chat_update(gmsg("@sf_chat_bot ещё?", mid=150))
+        self._finish(e, "второй")
+        self.assertEqual(len(self._group_answers(e)), 1)  # the later item has no ts either; its mid is enough
+        self.assertEqual(self._resp_rows(e)[-1]["skipped"], "relay")
 
     def test_change_requests_go_to_opus_questions_to_the_default(self):
         e, fake = self.env()
