@@ -13740,3 +13740,17 @@ class DeliveryAuditTests(unittest.TestCase):
         synced = [ev[1] for ev in events[:idx] if ev[0] == "fsync"]
         self.assertTrue(any(isinstance(path, str) and path.endswith(".tmp") for path in synced))
         self.assertIn(os.path.dirname(p), synced)
+
+
+class MainArgsTests(unittest.TestCase):
+    def test_unknown_argument_never_starts_a_second_bot(self):
+        """25.11: `zidos_pager.py --help` started a second console bot: 409 for the live one for two minutes."""
+        for argv in (["--help"], ["-h"], ["status"]):
+            err = io.StringIO()
+            with mock.patch.object(sys, "argv", ["zidos_pager.py"] + argv), \
+                    mock.patch.object(cc, "migrate_legacy_paths"), mock.patch.object(cc, "bots_adopt") as adopt, \
+                    mock.patch.object(cc, "Bot") as bot, contextlib.redirect_stderr(err):
+                self.assertEqual(cc.main(), 2)
+            bot.assert_not_called()
+            adopt.assert_not_called()
+            self.assertIn("relay", err.getvalue())

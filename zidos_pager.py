@@ -13502,6 +13502,11 @@ def main():
         return relay_main(cfg, sys.argv[2:])
     if sys.argv[1:2] == ["bots"]:
         return bots_main(cfg, sys.argv[2:])
+    if sys.argv[1:]:  # 25.11: `--help` started a second console bot and the live one got 409 Conflict
+        print("usage: zidos_pager.py  (no arguments: the bot)\n"
+              "       zidos_pager.py relay --to NAME FILE [--reply MID] [--force]\n"
+              "       zidos_pager.py bots ...", file=sys.stderr)
+        return 2
     if not cfg.token:
         print(_t("Error: TG_BOT_TOKEN is not set (file ~/.config/zidos-pager/env or "
                  "ZIDOS_PAGER_ENV)."),
