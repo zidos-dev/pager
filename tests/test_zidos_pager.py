@@ -11806,7 +11806,23 @@ class MissedAndEditedTests(unittest.TestCase):
         e.bot.responder_replay()
         self.assertEqual(len(fake.calls("session.start")), 1)
         self.assertIn("живой?", fake.calls("session.start")[0]["prompt"])
+        self.assertEqual([m["message_id"] for m in e.bot.store.data["resp_missed"]], [324])  # kept until answered
+        e.bot.responder_answer("ok")
         self.assertNotIn("resp_missed", e.bot.store.data)
+
+    def test_question_in_flight_at_restart_is_replayed_once(self):
+        """25.11: a question accepted before the stop (queue and busy are memory only) got no answer after the restart."""
+        e, fake = self.env()
+        e.bot.chat_update(gmsg("@sf_chat_bot вытащи скиллы", mid=142))
+        self.assertEqual(len(fake.calls("session.start")), 1)
+        e.bot._resp_busy, e.bot._resp_queue = None, []  # the process stopped before the answer: a new one starts
+        e.bot.responder_replay()
+        self.assertEqual(len(fake.calls("session.start")) + len(fake.calls("session.send")), 2)
+        e.bot.responder_answer("Ответ")
+        e.bot._resp_busy, e.bot._resp_queue = None, []  # answered: the next start replays nothing
+        e.bot.responder_replay()
+        self.assertEqual(len(fake.calls("session.start")) + len(fake.calls("session.send")), 2)
+        self.assertEqual(len([m for m in e.bot.tg_chat.of("sendMessage") if m.get("chat_id") == GROUP]), 1)
 
     def test_an_edit_that_adds_a_mention_is_answered_once(self):
         e, fake = self.env()
