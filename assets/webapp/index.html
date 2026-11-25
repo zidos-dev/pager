@@ -47,7 +47,7 @@
   --press:color-mix(in srgb,var(--ink) 20%,transparent);  /* отклик нажатия: заливка тоном, как у .card */
   --shadow:none;
   --glass-bar:color-mix(in srgb,var(--canvas) 72%,transparent);  /* шапки списка и сессии: ~72 % тона окна (вкус владельца; выбор «стекло» 05.11) */
-  --glass-bar-dense:var(--canvas);  /* шапка над живой лентой: текст лент не просвечивает, читаемость держит заливка, не blur */
+  --glass-bar-dense:color-mix(in srgb,var(--canvas) 90%,transparent);  /* шапка над живой лентой: текст лент не просвечивает, читаемость держит заливка, не blur */
   --glass-cap:color-mix(in srgb,var(--panel) 88%,transparent);
   --glass-fx:blur(20px) saturate(1.2);
   --grain-a:#2f7de1;  /* первое световое поле зерна: синий действия Telegram, в обеих темах */
@@ -219,7 +219,7 @@ html.list-scrolled .lbar{opacity:1}html.list-scrolled .top h1{opacity:0}html.loc
   html[data-view="session"] .card.cur,html[data-view="sub"] .card.cur{background:color-mix(in srgb,var(--panel) 88%,var(--ink))}  /* открытая справа сессия — тоном */
   .session-back{display:none}  /* список всегда виден слева: «← Сессии» вёл к пустой заглушке */
   #session-screen:not([hidden]){left:404px;right:12px;top:12px;height:calc(100dvh - 24px);border-radius:28px;background:var(--panel);--sfbg:var(--panel);overflow:hidden}
-  #session-screen .session-header{background:var(--panel)}
+  #session-screen .session-header{background:color-mix(in srgb,var(--panel) 90%,transparent)}
   #session-screen .block{background:var(--soft)}  /* панель уже белая: плитка «Что сейчас» тоном, не белым на белом */
   #session-screen .session-back .back,#session-screen .session-header .more{background:var(--soft)}  /* панель уже белая: кнопки тоном, не белым на белом */
   html[data-view="session"] .card.cur:active,html[data-view="sub"] .card.cur:active{background:color-mix(in srgb,var(--panel) 66%,var(--ink))}  /* нажатие не перебивается тоном открытой справа */
