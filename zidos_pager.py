@@ -13115,7 +13115,7 @@ class WebServer:
                     return sorted(bot.cfg.allowed)[0]
                 m = re.fullmatch(r"Bearer (\S+)", self.headers.get("Authorization", ""))
                 if (m and self.client_address[0] == "127.0.0.1" and bot.cfg.allowed
-                        and not any(self.headers.get(h) for h in ("Cf-Connecting-Ip", "X-Forwarded-For", "Cf-Ray"))
+                        and not has_proxy_headers(self.headers)
                         and hmac.compare_digest(m.group(1).encode(), srv.local_token.encode())):
                     return sorted(bot.cfg.allowed)[0]
                 user = verify_init_data(self.headers.get("X-Tg-Init-Data", ""), bot.cfg.token, time.time())

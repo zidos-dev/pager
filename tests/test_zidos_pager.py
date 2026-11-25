@@ -3057,7 +3057,7 @@ class WebAuthStaticTests(unittest.TestCase):
         self.assertIn("sessions", obj)
         for h in ({"Authorization": "Bearer nope"}, {"Authorization": "Bearer"},
                   dict(ok, **{"Cf-Connecting-Ip": "1.2.3.4"}), dict(ok, **{"X-Forwarded-For": "1.2.3.4"}),
-                  dict(ok, **{"Cf-Ray": "abc"})):
+                  dict(ok, **{"Cf-Ray": "abc"}), dict(ok, **{"Cf-Ray": ""})):
             self.assertEqual(w.req("GET", "/api/sessions", headers=h, auth=False)[0], 401, h)
         w.srv.stop()
         self.assertFalse(os.path.exists(path))
