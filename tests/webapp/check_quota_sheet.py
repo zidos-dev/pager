@@ -39,6 +39,8 @@ try:
         p.click("#q-refresh"); p.wait_for_timeout(700)
         check(len(posts) == 1, f"{eng}: refresh is one POST", str(len(posts)))
         check("обновить можно" in p.locator("#q-at").inner_text(), f"{eng}: shows when the next refresh is possible", p.locator("#q-at").inner_text())
+        edges = lambda: p.evaluate("[...document.querySelectorAll('#q-rows .qp')].filter(e=>e.textContent).map(e=>Math.round(e.getBoundingClientRect().right))")
+        check(len(set(edges())) == 1, f"{eng}: percents share one right edge", str(edges()))
         # «+» у строки выносит её плиткой в шапку; у Claude и строки без процента кнопки нет
         pins = p.locator("#q-rows .qpin")
         check(pins.count() == 3, f"{eng}: pin buttons only on provider rows with a percent", str(pins.count()))
@@ -48,6 +50,7 @@ try:
         check(tiles.count() == 2, f"{eng}: two Claude tiles before pinning", str(tiles.count()))
         p.locator('#q-rows [data-pin="codex"]').click(); p.wait_for_timeout(1200)
         check(p.locator('#q-rows [data-pin="codex"]').get_attribute("aria-pressed") == "true", f"{eng}: pinned row shows as pressed")
+        check(len(set(edges())) == 1, f"{eng}: percents share one right edge with a pinned row", str(edges()))
         check(tiles.count() == 3 and "Codex" in tiles.nth(2).inner_text(), f"{eng}: Codex tile appears after Claude", str([tiles.nth(i).inner_text() for i in range(tiles.count())]))
         check("41" in tiles.nth(2).get_attribute("aria-label"), f"{eng}: tile carries the row's percent", tiles.nth(2).get_attribute("aria-label"))
         p.keyboard.press("Escape")
