@@ -91,8 +91,9 @@
       var b=its[i], n=c.querySelector(".n"), txt=c.firstChild&&c.firstChild.nodeType===3?c.firstChild.nodeValue:c.textContent;
       var tEl=b.querySelector(".t"), nEl=b.querySelector(".n");
       if(tEl.textContent!==txt) tEl.textContent=txt;
-      var nv=n?n.textContent:""; if(nv==="0") nv="";  /* нулевой счётчик не показываем: подпись остаётся */ if(nEl.textContent!==nv) nEl.textContent=nv;
-      var p=c.getAttribute("aria-pressed")==="true"; b.setAttribute("aria-pressed",p?"true":"false"); if(p) sel=b;
+      var p=c.getAttribute("aria-pressed")==="true";
+      var nv=n?n.textContent:""; if(nv==="0"&&!p) nv="";  /* нуль скрыт, кроме выбранной вкладки: лаймовая капсула без числа выглядит пустой (владелец 29.11) */ if(nEl.textContent!==nv) nEl.textContent=nv;
+      b.setAttribute("aria-pressed",p?"true":"false"); if(p) sel=b;
     });
     cap.classList.toggle("lf-empty",!its.length);
     if(sel) selKey=sel.dataset.f;
