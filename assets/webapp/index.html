@@ -280,15 +280,46 @@ html.list-scrolled .lbar{opacity:1}html.list-scrolled .top h1{opacity:0}html.loc
 .sum{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:4px;color:var(--muted);font:400 12px var(--mono)}
 .sum b{color:var(--ink);font-weight:600}
 .quota{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:6px 10px;align-items:center;margin-top:8px;font:400 11.5px var(--mono);color:var(--muted)}
-.qr{display:grid;grid-template-columns:minmax(0,1fr) auto 60px;align-items:center;gap:10px;min-height:48px;padding:7px 12px;border-radius:10px;background:var(--sink)}
-.qr .qp{font:600 13.5px/1.2 var(--mono);font-variant-numeric:tabular-nums;white-space:nowrap}
+#q-rows{gap:0;margin-top:2px}
+.qr{position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto 46px;align-items:center;gap:10px;min-height:48px;padding:7px 2px;border-radius:0;background:transparent}
+.qr + .qr::before{content:"";position:absolute;left:2px;right:2px;top:0;height:1px;background:color-mix(in srgb,var(--ink) 8%,transparent);pointer-events:none}
+.qr .bn{font-size:13.5px;line-height:1.25;font-weight:500}
+.qr .bm{font:400 11px/1.3 var(--mono);color:var(--muted);margin-top:1px}
+.qr-bar{display:block;height:3px;border-radius:2px;background:var(--soft);margin-top:5px;overflow:hidden}
+.qr-bar i{display:block;height:100%;border-radius:2px;background:var(--ink);opacity:.72}
+.qr-bar i.hot{background:var(--danger);opacity:1}
+.qr .qp{justify-self:end;text-align:right;font:600 13px/1.2 var(--mono);font-variant-numeric:tabular-nums;white-space:nowrap}
 .qr .qp.hot{color:var(--danger)}
-.qpin,.qpin-x{width:44px;height:44px;border-radius:10px}
-.qpw{display:grid;justify-items:center;gap:1px}
-.qpc{font:400 10.5px/12px var(--mono);margin-bottom:-1px;color:var(--muted);white-space:nowrap}
-.qpin{background:var(--soft);color:var(--ink);transition:background-color .15s ease-out,color .15s ease-out}
+.qpin,.qpin-x{width:44px;height:44px;border-radius:8px;justify-self:end}
+.qpw{display:grid;place-items:center;justify-self:end}
+.qpin{background:transparent;color:var(--muted);transition:background-color .15s ease-out,color .15s ease-out}
+@media (hover:hover){.qpin:not([aria-pressed="true"]):hover{background:var(--hov);color:var(--ink)}}
 .qpin[aria-pressed="true"]{background:var(--action);color:var(--action-ink)}
-#q-refresh{width:100%;margin-top:12px}
+#q-refresh{width:100%;margin-top:10px}
+.pbar{display:flex;gap:4px;margin:8px -12px 0;padding:0 12px 2px;overflow-x:auto;scrollbar-width:none}
+.pbar[hidden]{display:none}
+.pbar::-webkit-scrollbar{display:none}
+.pchip{position:relative;flex:none;min-height:36px;padding:0 11px;border-radius:8px;background:var(--soft);color:var(--muted);font:500 11.5px/1 var(--mono);font-variant-numeric:tabular-nums;transition:background-color .15s,color .15s}
+@media (min-width:1000px){.pchip{background:var(--panel)}}
+.pchip::after{content:"";position:absolute;inset:-4px 0}
+@media (hover:hover){.pchip:not([aria-pressed="true"]):hover{background:color-mix(in srgb,var(--panel) 86%,var(--ink));color:var(--ink)}}
+.pchip[aria-pressed="true"]{background:var(--action);color:var(--action-ink);font-weight:600}
+.pchip .n{opacity:.72;margin-left:4px}
+.pbadge{font:500 10.5px/1 var(--mono);font-style:normal;color:var(--muted);background:var(--soft);padding:2px 5px;border-radius:5px;margin-right:6px;letter-spacing:0}
+.dot.lim{background:var(--st-wait-ink);opacity:.55}
+.lim-tog{display:block;width:100%;text-align:left;background:transparent;min-height:36px;cursor:pointer}
+.lim-tog .lim-ch{margin-left:6px;font-family:var(--mono);color:var(--muted)}
+.sro{font:400 12px/1.4 var(--mono);color:var(--muted);background:var(--sink);border-radius:9px;padding:11px 14px;text-align:center;min-height:44px;display:grid;place-items:center;margin-bottom:6px}
+.sro[hidden],.compose[hidden],.slash[hidden],.clip[hidden],.natt[hidden]{display:none!important}
+.nharn{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;margin-bottom:12px}
+.nhb{min-height:44px;border-radius:8px;background:var(--sink);color:var(--muted);font:500 12.5px/1.1 var(--mono);padding:0 6px;transition:background-color .15s,color .15s}
+@media (hover:hover){.nhb:not([aria-checked="true"]):hover{background:var(--soft);color:var(--ink)}}
+.nhb[aria-checked="true"]{background:var(--action);color:var(--action-ink);font-weight:600}
+.ncli{margin-top:12px;padding:10px 12px;border-radius:9px;background:var(--sink);display:grid;gap:8px}
+.ncli[hidden]{display:none}
+.ncli-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center}
+.ncli-row code{font:400 12px/1.45 var(--mono);color:var(--ink);overflow-wrap:anywhere;-webkit-user-select:text;user-select:text}
+.ncli-row .btn{flex:none;min-height:44px;padding:0 12px;font-size:12.5px}
 .qbar{height:4px;border-radius:2px;background:var(--soft);overflow:hidden}
 .qbar i{display:block;height:100%;border-radius:2px;background:var(--ink);opacity:.75}
 .qbar i.hot{background:var(--danger);opacity:1}
@@ -577,7 +608,7 @@ textarea.field{min-height:120px;resize:vertical}
 #p-target .chip[aria-pressed="true"]{background:var(--action);color:var(--action-ink)}
 #p-save{width:100%;margin-top:14px;min-height:44px}
 .pm-seg{position:relative;display:grid;grid-auto-flow:column;grid-auto-columns:1fr;background:var(--sink);border-radius:10px;padding:3px;margin-top:8px}
-.pm-seg button{position:relative;z-index:1;min-height:40px;padding:0 8px;border-radius:8px;font-size:13px;font-weight:500;color:var(--muted);transition:color .2s ease-out;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pm-seg button{position:relative;z-index:1;min-height:44px;padding:0 8px;border-radius:8px;font-size:13px;font-weight:500;color:var(--muted);transition:color .2s ease-out;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pm-seg button[aria-checked="true"]{color:var(--seg-on-ink,var(--ink))}
 .pm-th{position:absolute;top:3px;bottom:3px;left:3px;border-radius:8px;background:var(--seg-on,var(--panel));transition:transform .32s cubic-bezier(.2,.9,.25,1)}
 @media (prefers-color-scheme: dark){ :root:not(.in-tg){--seg-on:var(--soft);--seg-on-ink:var(--ink)} }
@@ -631,6 +662,7 @@ textarea.field{min-height:120px;resize:vertical}
     <div class="sum" id="sum" hidden><span data-i18n="loading">Loading…</span></div>
     <div class="quota" id="quota" hidden></div>
   </header>
+  <nav class="pbar" id="prov-bar" aria-label="Harness" hidden></nav>
   <div class="chipbar"><nav class="chips" id="chips" aria-label="Filter" data-i18n-attr="aria-label:filter"></nav></div>
   <section class="list" id="list"><div class="skel"></div><div class="skel"></div><div class="skel"></div></section>
 </main>
@@ -654,6 +686,7 @@ textarea.field{min-height:120px;resize:vertical}
   <div class="snext" id="s-next" hidden><span id="s-next-t"></span><button type="button" id="s-next-go"><span data-i18n="nextGo">Next</span> ›</button></div>
   <div class="skeys" id="s-keys" hidden><button type="button" data-k="y" aria-label="Send y (yes)" data-i18n-attr="aria-label:keyYesAria">y</button><button type="button" data-k="n" aria-label="Send n (no)" data-i18n-attr="aria-label:keyNoAria">n</button><button type="button" data-k="enter" aria-label="Send Enter" data-i18n-attr="aria-label:keyEnterAria">⏎</button><button type="button" data-k="esc" aria-label="Send Escape" data-i18n-attr="aria-label:keyEscAria">Esc</button><button type="button" id="s-screen" aria-label="Show the terminal screen" data-i18n="keyScreen" data-i18n-attr="aria-label:keyScreenAria">Screen</button></div>
   <div id="s-attach" hidden></div>
+  <div class="sro" id="s-ro" hidden></div>
   <div class="compose"><button class="slash" type="button" id="s-slash" aria-label="Claude Code commands" data-i18n-attr="aria-label:slashAria"><svg width="22" height="22"><use href="#i-slash"/></svg></button><button class="clip" type="button" id="s-clip" aria-label="Attach files" data-i18n-attr="aria-label:attachAria"><svg width="22" height="22"><use href="#i-clip"/></svg></button><input type="file" id="s-file" multiple hidden><textarea id="s-text" rows="1" placeholder="Message" aria-label="Message to the session" data-i18n-attr="aria-label:messageAria"></textarea><button class="send" type="button" id="s-send" aria-label="Send" data-i18n-attr="aria-label:send" disabled><svg width="22" height="22"><use href="#i-up"/></svg></button></div>
   <p class="send-hint" id="s-hint"></p>
   <div class="squota" id="s-quota" hidden></div>
@@ -662,11 +695,12 @@ textarea.field{min-height:120px;resize:vertical}
 
 <main id="new-screen" class="screen" hidden>
   <div class="navbar" data-nav hidden><button class="back" type="button" data-back><svg width="26" height="26"><use href="#i-back"/></svg><span data-i18n="sessions">Sessions</span></button><span class="nt" data-i18n="newSession">New session</span></div>
-  <header class="head"><h2 data-i18n="newSession">New session</h2><div class="state" data-i18n="newIntro">Describe a task — Claude Code will start a background session.</div></header>
-  <section class="block"><label for="n-text" class="state" style="display:block;margin:0 0 8px" data-i18n="task">Task</label><textarea class="field" id="n-text" placeholder="For example: check last night's nginx logs and tell me if there were any 5xx" data-i18n-attr="placeholder:taskPh"></textarea><p class="send-hint" id="n-hint"></p>
-    <div class="natt"><button class="clip" type="button" id="n-clip" aria-label="Attach files" data-i18n-attr="aria-label:attachAria"><svg width="22" height="22"><use href="#i-clip"/></svg></button><input type="file" id="n-file" multiple hidden><div id="n-attach" hidden></div></div>
+  <header class="head"><h2 data-i18n="newSession">New session</h2><div class="state" id="n-intro" data-i18n="newIntro">Describe a task — Claude Code will start a background session.</div></header>
+  <section class="block"><div class="state" style="margin:0 0 6px" data-i18n="harnessLbl">Harness</div><div class="nharn" id="n-harness" role="radiogroup" aria-label="Harness"><button class="nhb" type="button" role="radio" data-eng="claude" aria-checked="true">Claude</button><button class="nhb" type="button" role="radio" data-eng="codex" aria-checked="false">Codex</button><button class="nhb" type="button" role="radio" data-eng="agy" aria-checked="false">AGY</button><button class="nhb" type="button" role="radio" data-eng="grok" aria-checked="false">Grok</button></div><label for="n-text" class="state" style="display:block;margin:0 0 8px" data-i18n="task">Task</label><textarea class="field" id="n-text" placeholder="For example: check last night's nginx logs and tell me if there were any 5xx" data-i18n-attr="placeholder:taskPh"></textarea><p class="send-hint" id="n-hint"></p>
+    <div class="natt" id="n-att-row"><button class="clip" type="button" id="n-clip" aria-label="Attach files" data-i18n-attr="aria-label:attachAria"><svg width="22" height="22"><use href="#i-clip"/></svg></button><input type="file" id="n-file" multiple hidden><div id="n-attach" hidden></div></div>
     <div class="state" style="margin-top:12px" data-i18n="folder">Folder</div><div class="dirs" id="n-dirs"></div>
     <div id="n-other" hidden><input class="field" id="n-path" type="text" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" placeholder="~/code/project" aria-label="Folder path" data-i18n-attr="aria-label:pathAria" aria-controls="n-hints"><div id="n-hints" role="listbox" aria-label="Folders" data-i18n-attr="aria-label:folder"></div><div class="state" id="n-nodir" data-i18n="noDir" hidden>No such folder</div></div>
+    <div class="ncli" id="n-cli" hidden><div class="state" id="n-cli-note"></div><div class="ncli-row"><code id="n-cli-cmd"></code><button class="btn" type="button" id="n-cli-copy" data-i18n="copyCmd">Copy</button></div></div>
     <div class="state" style="margin-top:16px" id="n-model-l" data-i18n="modelTitle" hidden>Model</div><div class="mpk" id="n-model" hidden></div></section>
 </main>
 
@@ -1164,7 +1198,20 @@ const STR = {
   "pushOff": "Notifications on this device are off — they will go to Telegram again",
   "pushDenied": "Notifications aren't allowed — turn them on in your phone settings",
   "pushOn": "Done: notifications will now arrive here instead of Telegram",
-  "pushFail": "Couldn't turn on notifications: {m}"
+  "pushFail": "Couldn't turn on notifications: {m}",
+  "provAll": "All",
+  "sumLimit": "on limit",
+  "secLimitTitle": "Quota / balance paused",
+  "stLimit": "Quota / balance limit",
+  "roNative": "Read-only · local {p} session",
+  "roHerdr": "Read-only · {p} terminal session",
+  "codexQueuePh": "Queue message for Codex…",
+  "harnessLbl": "Harness",
+  "newIntroCodex": "Describe a task — Codex will run a headless task (codex exec) in the chosen folder.",
+  "newIntroCli": "{p} runs in an interactive terminal session so OAuth credentials stay intact.",
+  "copyCmd": "Copy",
+  "copyCmdFull": "Copy CLI command",
+  "cmdCopied": "Command copied"
  },
  "ru": {
   "sessions": "Сессии",
@@ -1507,7 +1554,20 @@ const STR = {
   "pushOff": "Уведомления на этом устройстве выключены — они снова будут приходить в Telegram",
   "pushDenied": "Уведомления не разрешены — включите их в настройках телефона",
   "pushOn": "Готово: уведомления будут приходить сюда, а не в Telegram",
-  "pushFail": "Не получилось включить уведомления: {m}"
+  "pushFail": "Не получилось включить уведомления: {m}",
+  "provAll": "Все",
+  "sumLimit": "на лимите",
+  "secLimitTitle": "На лимите квоты / баланса",
+  "stLimit": "Лимит квоты / баланса",
+  "roNative": "Только просмотр · локальная сессия {p}",
+  "roHerdr": "Только просмотр · терминальная сессия {p}",
+  "codexQueuePh": "В очередь Codex (codex queue)…",
+  "harnessLbl": "Харнесс",
+  "newIntroCodex": "Опишите задачу — Codex запустит фоновую задачу (codex exec) в выбранной папке.",
+  "newIntroCli": "{p} запускается в терминале, чтобы сохранить OAuth-сессию без сбоев.",
+  "copyCmd": "Копировать",
+  "copyCmdFull": "Скопировать команду",
+  "cmdCopied": "Команда скопирована"
  }
 };
 function detectLang(){
@@ -1604,8 +1664,11 @@ function api(path, body){
 
 /* ---------- список ---------- */
 const GROUPS = [["wait","gWait"],["work","gWork"],["done","done"],["arch","gArch"]];
-const inGroup = (s, g) => g === "arch" ? (s.group === "old" || s.group === "archived") : s.group === g;
-let query = "", filter = "act", data = null, view = "list", current = null;
+const grpOf = s => (s && (s.limited || s.group === "limit")) ? "limit" : (s && s.group);
+const inGroup = (s, g) => g === "arch" ? (s.group === "old" || s.group === "archived") : grpOf(s) === g;
+const provOf = s => ({claude:"claude", codex:"codex", agy:"agy", gemini:"agy", antigravity:"agy", grok:"grok"}[String((s && (s.provider || s.kind)) || "claude").toLowerCase()] || "claude");
+const PROV_TITLES = {claude:"Claude", codex:"Codex", agy:"AGY", grok:"Grok"};
+let query = "", filter = "act", provFilter = "all", limOpen = null, data = null, view = "list", current = null;
 try{ filter = localStorage.getItem("cc-filter") || "act"; }catch(e){}
 if (!["act","wait","work","done","arch"].includes(filter)) filter = filter === "old" ? "arch" : "act";
 
@@ -1633,7 +1696,7 @@ function appBadge(n){
     else if (typeof nav.clearAppBadge === "function") Promise.resolve(nav.clearAppBadge()).catch(() => {});
   }catch(e){}
 }
-function dotCls(s){ return s.perm ? "ask" : s.failed ? "fail" : s.ask ? "ask" : ({wait: "wait", work: "work", done: "done"}[s.group] || ""); }
+function dotCls(s){ return s.perm ? "ask" : s.failed ? "fail" : s.ask ? "ask" : (s.group === "limit" || s.limited) ? "lim" : ({wait: "wait", work: "work", done: "done"}[s.group] || ""); }
 function quotaLine(){
   const q = (data && data.quota) || {}, el = $("s-quota");
   if (q.h5 == null && q.d7 == null){ el.hidden = true; return; }
@@ -1643,20 +1706,32 @@ function quotaLine(){
 }
 let waitSeen = null;  // id → ждёт ли; список не в aria-live, анонс только когда сессия НОВО стала «ждёт вас»
 function announceWaits(S){
-  const now = new Map(S.map(s => [s.id, s.group === "wait" || !!s.perm]));
+  const now = new Map(S.map(s => [s.id, (s.group === "wait" && !s.limited) || !!s.perm]));
   if (waitSeen) $("live-note").textContent = S.filter(s => now.get(s.id) && !waitSeen.get(s.id)).map(s => nameOf(s) + ": " + (s.perm ? t("permWait") : t("stWait"))).join(". ");
   waitSeen = now;
 }
 function renderList(){
   if (!data) return;
   announceWaits(data.sessions);
-  const S = data.sessions, cnt = g => S.filter(s => s.group === g).length;
+  const allS = data.sessions;
+  const provs = ["claude", "codex", "agy", "grok"].filter(p => allS.some(s => provOf(s) === p));
+  if (provs.length < 2 && provFilter !== "all") provFilter = "all";
+  if (provs.length >= 2){
+    const pBtns = [["all", t("provAll"), allS.length]].concat(provs.map(p => [p, PROV_TITLES[p] || p, allS.filter(s => provOf(s) === p).length]));
+    listHTML($("prov-bar"), pBtns.map(([k, lbl, n]) => `<button class="pchip" type="button" data-prov="${k}" aria-pressed="${provFilter === k}">${esc(lbl)}<span class="n">${n}</span></button>`).join(""));
+    $("prov-bar").hidden = false;
+  } else {
+    $("prov-bar").hidden = true;
+  }
+  const S = provFilter === "all" ? allS : allS.filter(s => provOf(s) === provFilter);
+  const cnt = g => S.filter(s => grpOf(s) === g).length;
   const q = data.quota || {};
   const parts = [];
   if (cnt("wait")) parts.push(`<span><b>${cnt("wait")}</b> ${t("sumWait")}</span>`);
   if (cnt("work")) parts.push(`<span><b>${cnt("work")}</b> ${t("sumWork")}</span>`);
+  if (cnt("limit")) parts.push(`<span><b>${cnt("limit")}</b> ${t("sumLimit")}</span>`);
   const bar = (label, v, extra) => v == null ? "" : `<span>${label}</span><span class="qbar" role="img" aria-label="${label}: ${Math.round(v)} %"><i class="${v >= 85 ? "hot" : ""}" style="width:${Math.max(2, Math.min(100, v))}%"></i></span><span class="qv">${Math.round(v)} %${extra ? ` <small>${esc(extra)}</small>` : ""}</span>`;
-  const waitingN = S.filter(s => s.group === "wait" || s.perm).length;
+  const waitingN = allS.filter(s => (s.group === "wait" && !s.limited) || s.perm).length;
   appBadge(waitingN);
   const qh = bar(t("h5"), q.h5, q.h5_reset ? t("until", {t: q.h5_reset}) : "") + bar(t("d7"), q.d7, "")
     + (q.pinned || []).map(r => bar(esc(r.title + (r.sub ? " · " + r.sub : "")), r.pct, r.reset ? t("until", {t: r.reset}) : "").replace('class="qbar"', `class="qbar" data-k="p:${esc(r.id)}"`)).join("");
@@ -1665,23 +1740,26 @@ function renderList(){
   $("quota").hidden = !qh;
   listHTML($("sum"), parts.join("") || `<span>${t("noSessions")}</span>`);
   if (document.querySelector(".cw.open")) return;  // квота обновляется и при открытом свайпе
-  const chips = [["act",t("gActive"), cnt("wait") + cnt("work")]].concat(GROUPS.map(([g,k]) => [g,t(k),S.filter(s => inGroup(s, g)).length]));
+  const chips = [["act",t("gActive"), cnt("wait") + cnt("work") + cnt("limit")]].concat(GROUPS.map(([g,k]) => [g,t(k),S.filter(s => inGroup(s, g)).length]));
   listHTML($("chips"), chips.map(([k,lbl,n]) => `<button class="chip" type="button" data-f="${k}" aria-pressed="${!query.trim() && k === filter}">${lbl}<span class="n">${n}</span></button>`).join(""));
   const qq = query.trim().toLowerCase();  // поиск идёт по всем группам: название и папка, без учёта регистра
-  let rows = qq ? S.filter(s => (nameOf(s) + " " + (s.cwd || "")).toLowerCase().includes(qq)) : filter === "act" ? S.filter(s => s.group === "wait").concat(S.filter(s => s.group === "work")) : S.filter(s => inGroup(s, filter));
-  const bulk = !qq && filter === "done" && rows.length ? `<button class="btn" type="button" id="arch-all" style="width:100%">${t("archAll", {n: rows.length})}</button>` : "";
-  const nWait = S.filter(s => s.group === "wait" || s.perm).length;
+  let rows = qq ? S.filter(s => (nameOf(s) + " " + (s.cwd || "") + " " + provOf(s)).toLowerCase().includes(qq)) : filter === "act" ? S.filter(s => grpOf(s) === "wait").concat(S.filter(s => grpOf(s) === "work"), S.filter(s => grpOf(s) === "limit")) : S.filter(s => inGroup(s, filter));
+  const bulk = !qq && filter === "done" && rows.filter(s => !s.native).length ? `<button class="btn" type="button" id="arch-all" style="width:100%">${t("archAll", {n: rows.filter(s => !s.native).length})}</button>` : "";
+  const nWait = S.filter(s => (s.group === "wait" && !s.limited) || s.perm).length;
+  const showProv = provs.length >= 2;
   const card = s => {
     const tags = [];
-    if (s.current && S.some(o => o.into && o.into.id === s.id)) tags.push(`<span class="tag cur">${t("curVer")}</span>`);
+    if (s.current && allS.some(o => o.into && o.into.id === s.id)) tags.push(`<span class="tag cur">${t("curVer")}</span>`);
     if (s.group === "old" && s.into) tags.push(`<span class="tag">${esc(t("contIn", {name: String(s.into.name).replace(/^🗂\s*/, "")}))}</span>`);
     if (s.group === "archived") tags.push(`<span class="tag">${t("stArchived")}</span>`);
     if (s.watched) tags.push(`<span class="tag">${t("watchedTag")}</span>`);
     const act = (s.group === "archived" || s.group === "old") ? t("unarchive") : t("toArchive");
-    const isWait = s.perm || s.group === "wait";
+    const isWait = (s.perm || s.group === "wait") && !s.limited && s.group !== "limit";
     const ds = isWait && waitOf(s) || detailOf(s);
-    const lines = (s.perm || (s.group === "wait" && nWait <= 3)) ? " lines" : "";
-    return `<div class="cw${isWait ? " cw-wait" : ""}" data-cw="${esc(s.id)}"><div class="ca"><button type="button" data-arch="${esc(s.id)}">${act}</button></div><button class="card${s.perm ? " perm" : ""}${isWait ? " wait-card" : ""}${lines}${s.id === current ? " cur" : ""}" type="button" data-id="${esc(s.id)}"><span class="sc" aria-hidden="true">${s.perm ? '<svg class="pi"><use href="#i-lock"/></svg>' : `<span class="dot ${dotCls(s)}"></span>`}</span><span class="nm">${esc(nameOf(s))}</span><span class="tm">${esc(s.ago)}</span>${ds ? `<span class="ds">${esc(ds)}</span>` : ""}${tags.length ? `<span class="tags">${tags.join("")}</span>` : ""}</button></div>`;
+    const lines = (s.perm || (isWait && nWait <= 3)) ? " lines" : "";
+    const pv = provOf(s), pTag = (showProv || pv !== "claude") ? `<i class="pbadge">${esc(pv)}</i>` : "";
+    const swipe = (s.native || (s.capabilities && s.capabilities.archive === false)) ? "" : `<div class="ca"><button type="button" data-arch="${esc(s.id)}">${act}</button></div>`;
+    return `<div class="cw${isWait ? " cw-wait" : ""}" data-cw="${esc(s.id)}"${swipe ? "" : ' data-noswipe="1"'}>${swipe}<button class="card${s.perm ? " perm" : ""}${isWait ? " wait-card" : ""}${lines}${s.id === current ? " cur" : ""}" type="button" data-id="${esc(s.id)}"><span class="sc" aria-hidden="true">${s.perm ? '<svg class="pi"><use href="#i-lock"/></svg>' : `<span class="dot ${dotCls(s)}"></span>`}</span><span class="nm">${esc(nameOf(s))}</span><span class="tm">${pTag}${esc(s.ago)}</span>${ds ? `<span class="ds">${esc(ds)}</span>` : ""}${tags.length ? `<span class="tags">${tags.join("")}</span>` : ""}</button></div>`;
   };
   const secHead = (cls, txt) => {
     const i = txt.lastIndexOf(" · ");
@@ -1692,8 +1770,10 @@ function renderList(){
   const permSec = pm.length ? secHead("pri", t("secPerm", {n: pm.length})) + pm.map(card).join("") : "";
   if (pm.length) rows = rows.filter(s => !s.perm);
   if (!qq && (filter === "act" || filter === "wait")){
-    const w = rows.filter(s => s.group === "wait"), k = filter === "act" ? rows.filter(s => s.group === "work") : [];
-    body = permSec + (w.length ? secHead("pri", t("secWait", {n: w.length})) + w.map(card).join("") : "") + (k.length ? secHead("sub", t("secWork", {n: k.length})) + k.map(card).join("") : "");
+    const w = rows.filter(s => grpOf(s) === "wait"), k = filter === "act" ? rows.filter(s => grpOf(s) === "work") : [], lim = filter === "act" ? rows.filter(s => grpOf(s) === "limit") : [];
+    const openLim = limOpen !== null ? limOpen : lim.length <= 3;
+    const limSec = lim.length ? `<button class="lsec sub lim-tog" type="button" id="lim-tog" aria-expanded="${openLim}"><span>${esc(t("secLimitTitle"))}</span><span class="lsec-sep"> · </span><span class="lsec-n">${lim.length}</span><span class="lim-ch" aria-hidden="true">${openLim ? "▾" : "▸"}</span></button>` + (openLim ? lim.map(card).join("") : "") : "";
+    body = permSec + (w.length ? secHead("pri", t("secWait", {n: w.length})) + w.map(card).join("") : "") + (k.length ? secHead("sub", t("secWork", {n: k.length})) + k.map(card).join("") : "") + limSec;
   } else body = permSec + rows.map(card).join("");
   let main;
   if (rows.length || pm.length) main = body;
@@ -1720,6 +1800,7 @@ $("q-field").addEventListener("input", () => { query = $("q-field").value; rende
 $("q-field").addEventListener("keydown", e => { if (e.key === "Escape"){ e.preventDefault(); e.stopPropagation(); openSearch(false); $("q-btn").focus(); } });
 $("chips").addEventListener("scroll", () => $("chips").classList.toggle("scrolled", $("chips").scrollLeft > 4), {passive: true});
 $("chips").addEventListener("click", e => { const b = e.target.closest(".chip"); if (!b) return; filter = b.dataset.f; try{ localStorage.setItem("cc-filter", filter); }catch(x){} haptic(); renderList(); });
+$("prov-bar").addEventListener("click", e => { const b = e.target.closest("[data-prov]"); if (!b) return; provFilter = b.dataset.prov; haptic(); renderList(); });
 /* смахивание карточки влево — действие «В архив» */
 (function(){
   let x0 = 0, y0 = 0, cw = null, card = null, dx = 0, horiz = null, base = 0, tr = null;
@@ -1732,7 +1813,7 @@ $("chips").addEventListener("click", e => { const b = e.target.closest(".chip");
   const closeAll = except => document.querySelectorAll(".cw.open").forEach(c => { if (c !== except) snap(c, 0, 0); });
   $("chips").addEventListener("click", () => closeAll(), true);  // фильтр не должен упираться в раскрытую карточку
   $("list").addEventListener("touchstart", e => {
-    cw = e.target.closest(".cw"); if (!cw || e.touches.length !== 1 || view !== "list" || navAnim) { cw = null; return; }  // жест «назад» над открывающимся списком — не смахивание строки
+    cw = e.target.closest(".cw"); if (!cw || cw.dataset.noswipe || e.touches.length !== 1 || view !== "list" || navAnim) { cw = null; return; }  // жест «назад» над открывающимся списком — не смахивание строки
     card = cw.querySelector(".card"); x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; dx = 0; horiz = null;
     if (anims.get(card)) anims.get(card).stop();
     base = cardX(card); tr = tracker(); tr.add(base);
@@ -1770,6 +1851,7 @@ $("chips").addEventListener("click", e => { const b = e.target.closest(".chip");
   }, true);
 })();
 $("list").addEventListener("click", e => {
+  if (e.target.closest("#lim-tog")){ const cur = $("lim-tog").getAttribute("aria-expanded") === "true"; limOpen = !cur; haptic(); renderList(); return; }
   if (e.target.closest("[data-new]")){ openNew(); return; }
   if (e.target.closest("#arch-all")){
     const go = async ok => { if (!ok) return; try{ const r = await api("archive_done", {}); haptic("ok"); toast(t("archivedCount", {n: r.count || 0})); await loadList(); }catch(x){ toast(t("failed")); } };
@@ -1998,13 +2080,15 @@ function renderHist(items){
 }
 const STATE_KEY = {working: "stWork", blocked: "stWait", done: "stDone", failed: "stFailed", stopped: "stStopped", archived: "stArchived"};
 function stateLine(s){
-  const gk = s.perm ? "stWait" : {wait:"stWait", work:"stWork", done:"stDone", old:"stOld", archived:"stArchived"}[s.group] || STATE_KEY[s.state];
+  const gk = s.perm ? "stWait" : (s.group === "limit" || s.limited) ? "stLimit" : {wait:"stWait", work:"stWork", done:"stDone", old:"stOld", archived:"stArchived"}[s.group] || STATE_KEY[s.state];
   const w = gk ? t(gk) : s.state;
-  return (s.failed ? t("stFailed") : w) + (s.ago ? " · " + s.ago : "");
+  const pv = provOf(s), pfx = (s.native || s.herdr || pv !== "claude") ? (PROV_TITLES[pv] || pv) + " · " : "";
+  return pfx + (s.failed ? t("stFailed") : w) + (s.ago ? " · " + s.ago : "");
 }
 function renderSession(){
   const s = sess; if (!s) return;
   $("s-name").textContent = nameOf(s);
+  $("s-more").hidden = !!s.native;
   const sc = s.subagents_count, sb = $("s-subs");
   if (sc && sc.total){ sb.hidden = false; sb.innerHTML = '<svg class="ic" aria-hidden="true"><use href="#i-subs"/></svg>' + (sc.working ? t("subsRun", {w: sc.working, t: sc.total}) : t("subsAll", {t: sc.total})); } else sb.hidden = true;
   $("s-state").textContent = stateLine(s);
@@ -2160,8 +2244,23 @@ const isTerm = s => !/^s-[0-9a-f]{8}$/.test(s.id);
 function answered(id){ afterAns = id; loadList().then(syncFoot); }
 function syncFoot(){
   const s = sess; if (!s || s.id !== current) return;
-  $("s-keys").hidden = !(s.group === "wait" && !s.question && !s.perm && isTerm(s) && afterAns !== s.id);  // только что ответили — ждёт уже не терминал
-  const others = afterAns === s.id && !s.question && !s.perm && data ? data.sessions.filter(x => x.group === "wait" && x.id !== s.id) : [];
+  const canReply = !(s.capabilities && s.capabilities.reply === false);
+  const cp = document.querySelector("#session-screen .compose"), ro = $("s-ro");
+  cp.hidden = !canReply;
+  $("s-hint").hidden = !canReply;
+  ro.hidden = canReply;
+  if (!canReply){
+    const pv = PROV_TITLES[provOf(s)] || provOf(s);
+    ro.textContent = t(s.herdr ? "roHerdr" : "roNative", {p: pv});
+  } else {
+    const isCodexNat = !!(s.native && provOf(s) === "codex");
+    $("s-slash").hidden = isCodexNat || !!s.herdr || /^s-[0-9a-f]{8}$/.test(s.id);
+    $("s-clip").hidden = isCodexNat || !!(s.capabilities && s.capabilities.upload === false);
+    if (($("s-text").dataset.mode || "send") === "send") $("s-text").placeholder = t(isCodexNat ? "codexQueuePh" : "message");
+  }
+  const canScr = !(s.capabilities && s.capabilities.screen === false) && !s.native;
+  $("s-keys").hidden = !(canScr && s.group === "wait" && !s.question && !s.perm && isTerm(s) && afterAns !== s.id);  // только что ответили — ждёт уже не терминал
+  const others = afterAns === s.id && !s.question && !s.perm && data ? data.sessions.filter(x => grpOf(x) === "wait" && x.id !== s.id) : [];
   $("s-next").hidden = !others.length;
   if (others.length){ $("s-next-t").textContent = t("nextWait", {n: others.length}); $("s-next").dataset.id = others[0].id; }
   const b = $("s-body"), n = (s.history || []).length, end = stick || b.scrollHeight - b.scrollTop - b.clientHeight < 24;
@@ -2853,8 +2952,12 @@ function quotaPaint(q){
   (q.rows || []).forEach(r => rows.push({id: r.id, title: r.title, sub: [r.sub, r.reset ? t("until", {t: r.reset}) : ""].filter(Boolean).join(" · "), pct: r.pct, hot: r.hot}));
   // «+» выносит строку плиткой в шапку рядом с Claude (только строки с процентом); Claude там всегда
   const pin = r => r.id == null || r.pct == null ? `<span class="qpin-x"></span>`
-    : `<span class="qpw"><button class="iconbtn qpin" type="button" data-pin="${esc(r.id)}" aria-pressed="${pins.includes(r.id)}" aria-label="${esc(t("qPin", {n: r.title + (r.sub ? " " + r.sub : "")}))}"><svg width="20" height="20" aria-hidden="true"><use href="#i-${pins.includes(r.id) ? "check" : "plus"}"/></svg></button><small class="qpc">${t(pins.includes(r.id) ? "qPinned" : "qPinCap")}</small></span>`;
-  listHTML($("q-rows"), rows.map(r => `<div class="qr"><span><span class="bn">${esc(r.title)}</span>${r.sub ? `<span class="bm">${esc(r.sub)}</span>` : ""}</span><span class="qp${r.hot || r.pct >= 85 ? " hot" : ""}">${pct(r.pct)}</span>${pin(r)}</div>`).join(""));
+    : `<span class="qpw"><button class="iconbtn qpin" type="button" data-pin="${esc(r.id)}" aria-pressed="${pins.includes(r.id)}" aria-label="${esc(t("qPin", {n: r.title + (r.sub ? " " + r.sub : "")}))}"><svg width="18" height="18" aria-hidden="true"><use href="#i-${pins.includes(r.id) ? "check" : "plus"}"/></svg></button></span>`;
+  listHTML($("q-rows"), rows.map(r => {
+    const isHot = !!(r.hot || (r.pct != null && r.pct >= 85));
+    const bar = r.pct == null ? "" : `<span class="qr-bar" aria-hidden="true"><i class="${isHot ? "hot" : ""}" style="width:${Math.max(2, Math.min(100, r.pct))}%"></i></span>`;
+    return `<div class="qr"><span><span class="bn">${esc(r.title)}</span>${r.sub ? `<span class="bm">${esc(r.sub)}</span>` : ""}${bar}</span><span class="qp${isHot ? " hot" : ""}">${pct(r.pct)}</span>${pin(r)}</div>`;
+  }).join(""));
   const upd = q.updated || c.updated || 0;  // the oldest shown data: the status file's mtime, Claude's time only without rows
   $("q-at").textContent = !rows.length ? t("qEmpty") : q.next_at && q.next_at > Date.now() / 1000 && upd ? t("qNext", {t: hm(upd), n: hm(q.next_at)}) : upd ? t("qAt", {t: hm(upd)}) : "";
   $("q-refresh").hidden = !q.can_refresh;
@@ -3076,8 +3179,29 @@ $("a-arch").addEventListener("click", () => {
 });
 
 /* новая сессия */
-let dir = null, dirHome = null, nItems = [], nPick = "", nOpen = false, nAtts = [], nGen = 0, hintT = 0, hintSeq = 0;
-function nPaint(){ const on = nItems.length > 1; $("n-model").hidden = $("n-model-l").hidden = !on; if (on) pvPaint($("n-model"), nItems, nPick, nOpen); }
+let dir = null, dirHome = null, newEng = "claude", nItems = [], nPick = "", nOpen = false, nAtts = [], nGen = 0, hintT = 0, hintSeq = 0;
+function nPaint(){ const on = newEng === "claude" && nItems.length > 1; $("n-model").hidden = $("n-model-l").hidden = !on; if (on) pvPaint($("n-model"), nItems, nPick, nOpen); }
+function nCliCmd(){
+  const d = dir || dirHome || "~", cd = d && d !== "~" ? `cd ${d} && ` : "";
+  const txt = $("n-text").value.trim().replace(/'/g, "'\\''");
+  const bin = newEng === "agy" ? "agy" : "grok";
+  return txt ? `${cd}${bin} '${txt}'` : `${cd}${bin}`;
+}
+function nSyncEng(){
+  $("n-harness").querySelectorAll(".nhb").forEach(b => b.setAttribute("aria-checked", String(b.dataset.eng === newEng)));
+  const isCli = newEng === "agy" || newEng === "grok";
+  $("n-att-row").hidden = newEng !== "claude";
+  $("n-cli").hidden = !isCli;
+  $("n-intro").textContent = newEng === "claude" ? t("newIntro") : newEng === "codex" ? t("newIntroCodex") : t("newIntroCli", {p: PROV_TITLES[newEng]});
+  if (isCli){
+    $("n-cli-note").textContent = t("newIntroCli", {p: PROV_TITLES[newEng]});
+    $("n-cli-cmd").textContent = nCliCmd();
+  }
+  nPaint();
+  mainButton();
+}
+$("n-harness").addEventListener("click", e => { const b = e.target.closest(".nhb"); if (!b) return; newEng = b.dataset.eng; haptic(); nSyncEng(); });
+$("n-cli-copy").addEventListener("click", async () => { const ok = await copyText(nCliCmd()); haptic(ok ? "ok" : undefined); toast(t(ok ? "cmdCopied" : "copyFail")); });
 function nModels(m){  // Claude Code (TUI) и модели SDK-провайдера; провайдера здесь не меняют: адрес у раннера один
   const c = (m && m.claude) || [], s = m && m.sdk, cc = "Claude Code", lab = (m && m.labels) || {};
   nItems = [{id: "", title: t("pvDefault"), sub: c.length ? cc : s ? s.title : ""}].concat(c.map(x => ({id: "c:" + x, title: lab[x] || (x[0].toUpperCase() + x.slice(1)), sub: cc})),
@@ -3098,9 +3222,9 @@ async function openNew(instant){
     nDir(!dirHome); }catch(e){}
   mainButton();  // без автофокуса: клавиатура не выезжает посреди перехода
 }
-function nReset(){ $("n-text").value = ""; $("n-path").value = ""; $("n-hints").textContent = ""; $("n-nodir").hidden = true; $("n-other").hidden = true; dir = dirHome = null; clearTimeout(hintT); hintSeq++; nClear(); }
+function nReset(){ newEng = "claude"; $("n-text").value = ""; $("n-path").value = ""; $("n-hints").textContent = ""; $("n-nodir").hidden = true; $("n-other").hidden = true; dir = dirHome = null; clearTimeout(hintT); hintSeq++; nClear(); nSyncEng(); }
 /* папка: по умолчанию или своя — путь с подсказками по мере набора (владелец 09.11: без списка предложенных каталогов) */
-function nDir(other){ $("n-dirs").querySelectorAll(".chip").forEach(x => x.setAttribute("aria-pressed", (x.dataset.d === "o") === other)); $("n-other").hidden = !other; dir = other ? ($("n-path").value.trim() || null) : dirHome; }
+function nDir(other){ $("n-dirs").querySelectorAll(".chip").forEach(x => x.setAttribute("aria-pressed", (x.dataset.d === "o") === other)); $("n-other").hidden = !other; dir = other ? ($("n-path").value.trim() || null) : dirHome; if (newEng === "agy" || newEng === "grok") $("n-cli-cmd").textContent = nCliCmd(); }
 $("n-dirs").addEventListener("click", e => { const b = e.target.closest(".chip"); if (!b) return; const other = b.dataset.d === "o"; nDir(other); if (other) $("n-path").focus(); haptic(); });
 async function nHints(){
   const q = $("n-path").value.trim(), seq = ++hintSeq;
@@ -3109,7 +3233,7 @@ async function nHints(){
     $("n-hints").innerHTML = (r.hints || []).filter(h => h + "/" !== q && h !== q).map(h => `<button class="hint" type="button" role="option" data-h="${esc(h)}">${esc(h)}</button>`).join("");
     $("n-nodir").hidden = r.exists !== false; }catch(e){}
 }
-$("n-path").addEventListener("input", () => { dir = $("n-path").value.trim() || null; clearTimeout(hintT); hintT = setTimeout(nHints, 150); });
+$("n-path").addEventListener("input", () => { dir = $("n-path").value.trim() || null; if (newEng === "agy" || newEng === "grok") $("n-cli-cmd").textContent = nCliCmd(); clearTimeout(hintT); hintT = setTimeout(nHints, 150); });
 $("n-hints").addEventListener("click", e => { const b = e.target.closest("[data-h]"); if (!b) return; $("n-path").value = b.dataset.h + "/"; $("n-path").focus(); $("n-path").dispatchEvent(new Event("input")); haptic(); });
 /* файлы к задаче: те же плашки и лимиты, что в сессии */
 /* плашки добавляются и убираются по одной: пересборка заново проигрывала появление у оставшихся */
@@ -3125,14 +3249,17 @@ async function nAdd(list){
 $("n-clip").addEventListener("click", () => { $("n-text").blur(); $("n-file").click(); });  // один click(): двойной роняет выбор в iOS
 $("n-file").addEventListener("change", () => { nAdd($("n-file").files); $("n-file").value = ""; });
 $("n-text").addEventListener("paste", e => { const fs = Array.from(e.clipboardData?.files || []).filter(f => /^image\//.test(f.type)); if (fs.length){ e.preventDefault(); nAdd(fs); } });
-$("n-text").addEventListener("input", mainButton);
+$("n-text").addEventListener("input", () => { if (newEng === "agy" || newEng === "grok") $("n-cli-cmd").textContent = nCliCmd(); mainButton(); });
 let launching = false;
 async function launch(){
+  if (newEng === "agy" || newEng === "grok"){
+    const ok = await copyText(nCliCmd()); haptic(ok ? "ok" : undefined); toast(t(ok ? "cmdCopied" : "copyFail")); return;
+  }
   const text = $("n-text").value.trim(); if (!text || launching) return;
   launching = true; $("fab").disabled = true; try{ tg && tg.MainButton.showProgress(); }catch(e){}
-  try{ const body = {text, cwd: dir}; if (nPick){ body.model = nPick.slice(2); if (nPick[0] === "s") body.sdk = true; }
+  try{ const body = {text, cwd: dir}; if (newEng !== "claude") body.engine = newEng; if (newEng === "claude" && nPick){ body.model = nPick.slice(2); if (nPick[0] === "s") body.sdk = true; }
     let r;
-    if (nAtts.length){  // с файлами — multipart, как загрузка в сессию
+    if (newEng === "claude" && nAtts.length){  // с файлами — multipart, как загрузка в сессию
       const fd = new FormData(); fd.append("text", text); if (dir) fd.append("cwd", dir); if (body.model) fd.append("model", body.model); if (body.sdk) fd.append("sdk", "1");
       nAtts.forEach(a => fd.append("file", a.file, a.file.name));
       const res = await fetch("/api/new", {method: "POST", headers: authH(), body: fd}); r = await res.json().catch(() => ({}));
@@ -3147,16 +3274,18 @@ async function launch(){
 /* нативные кнопки Telegram */
 function mainButton(){
   $("new-btn").hidden = $("lb-new").hidden = view !== "list" && !panel(view);
+  const isCli = newEng === "agy" || newEng === "grok";
+  const btnTxt = isCli ? t("copyCmdFull") : t("start");
   if (!tg){
     const f = $("fab");
     if (view === "list"){ f.hidden = true; }
-    else if (view === "new"){ f.hidden = false; f.textContent = t("start"); f.disabled = !$("n-text").value.trim(); }
+    else if (view === "new"){ f.hidden = false; f.textContent = btnTxt; f.disabled = !isCli && !$("n-text").value.trim(); }
     else f.hidden = true;
     $("fab-hint").hidden = f.hidden || !f.disabled;
     return;
   }
   const mb = tg.MainButton; mb.offClick(onMain);
-  if (view === "new"){ const ok = !!$("n-text").value.trim(); mb.setParams({text: t("start"), is_visible: true, is_active: ok}); }
+  if (view === "new"){ const ok = isCli || !!$("n-text").value.trim(); mb.setParams({text: btnTxt, is_visible: true, is_active: ok}); }
   else mb.hide();
   mb.onClick(onMain);
 }

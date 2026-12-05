@@ -19,6 +19,7 @@ import secrets
 import shlex
 import shutil
 import socket
+import sqlite3
 import stat
 import struct
 import re
@@ -32,7 +33,8 @@ import urllib.parse
 import urllib.request
 import zlib
 from collections import deque
-from datetime import datetime
+from datetime import datetime, timezone
+from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import sdk_runner
@@ -511,6 +513,12 @@ _RU = {
     "🟡 %s is waiting: %s": "🟡 %s ждёт: %s",
     "🧹 Clean": "🧹 Очистить",
     "🧹 Remove topics": "🧹 Убрать топики",
+    "Codex CLI is not installed on the server": "Codex CLI не установлен на сервере",
+    "Codex queue failed": "Не удалось поставить сообщение в очередь Codex",
+    "Message too long": "Сообщение слишком длинное",
+    "No such session": "Такой сессии нет",
+    "Start AGY or Grok from the terminal command shown in the form": "Запустите AGY или Grok командой терминала из формы",
+    "This local session is read-only in Pager.": "Эта локальная сессия открыта только для чтения.",
     "Control Claude Code sessions from your phone.\n"
     "\n"
     "🎛 The panel is one message with the session list, like the claude agents "
@@ -3249,6 +3257,541 @@ class HerdrError(Exception):
 
 
 HERDR_READ_ONLY = "This Herdr server supports read-only access; guarded replies are unavailable."
+NATIVE_READ_ONLY = "This local session is read-only in Pager."
+NATIVE_UUID_RE = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+NATIVE_ID_RE = re.compile(r"^n-(codex|agy|grok)-(" + NATIVE_UUID_RE + r")$")
+CODEX_RUN_ID_RE = re.compile(r"^c-[0-9a-f]{8}$")
+NATIVE_KEEP = 25
+NATIVE_READ_MAX = 2_000_000
+NATIVE_HEAD_MAX = 98_304
+NATIVE_RECENT = 30 * 86400
+_AGY_META_RE = re.compile(r"<(?:ADDITIONAL_METADATA|CONTEXT_SUMMARY|SYSTEM_MESSAGE)>.*?</(?:ADDITIONAL_METADATA|CONTEXT_SUMMARY|SYSTEM_MESSAGE)>", re.DOTALL)
+_AGY_TAG_RE = re.compile(r"</?(?:USER_REQUEST|USER_INPUT)>")
+_GROK_QUERY_RE = re.compile(r"<user_query>\s*(.*?)\s*</user_query>", re.DOTALL)
+_GROK_WS_RE = re.compile(r"Workspace Path:\s*(.+)")
+_GROK_NOISE_RE = re.compile(r"<(?:user_info|rules|system-reminder)>.*?</(?:user_info|rules|system-reminder)>", re.DOTALL)
+
+
+def is_native(sid):
+    return isinstance(sid, str) and bool(NATIVE_ID_RE.match(sid) or CODEX_RUN_ID_RE.match(sid))
+
+
+def _clean_one_line(text, limit=84):
+    for raw in str(text or "").splitlines():
+        s = re.sub(r"^[#>*`\-\s]+", "", raw).strip()
+        if s and not s.startswith(("<", "```", "---")):
+            return s[:limit] + ("…" if len(s) > limit else "")
+    return ""
+
+
+class LocalNativeSessions:
+    """Bounded, read-only local inventory of Codex, Antigravity (AGY), and Grok sessions under cfg.home.
+    Never creates Telegram topics, never writes store.json, never follows symlinks, never touches ~/.grok/auth.json."""
+
+    def __init__(self, home):
+        self.home = Path(home or os.path.expanduser("~")).absolute()
+        self._paths = {}
+        self._cache = (0.0, {})
+        self._lock = threading.Lock()
+
+    @staticmethod
+    def enabled():
+        return os.environ.get("CC_NATIVE_SESSIONS", "auto").strip().lower() not in ("off", "0", "false", "no")
+
+    def codex_bin(self):
+        env_bin = os.environ.get("CC_CODEX_BIN")
+        if env_bin:
+            return shutil.which(env_bin)
+        cand = self.home / ".local/bin/codex"
+        if cand.is_file() and os.access(cand, os.X_OK):
+            return str(cand)
+        return shutil.which("codex")
+
+    def _open(self, path):
+        p = Path(path)
+        try:
+            parts = p.relative_to(self.home).parts
+            if not parts or any(x in (".", "..") for x in parts):
+                raise ValueError()
+            fd = os.open(self.home, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                for i, part in enumerate(parts):
+                    child = os.open(part, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW
+                                    | (os.O_DIRECTORY if i < len(parts) - 1 else 0), dir_fd=fd)
+                    os.close(fd)
+                    fd = child
+                    st = os.fstat(fd)
+                    if st.st_uid != os.getuid() or (st.st_mode & stat.S_IWOTH):
+                        raise ValueError()
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    raise ValueError()
+                return os.fdopen(fd, "rb")
+            except BaseException:
+                os.close(fd)
+                raise
+        except (OSError, ValueError):
+            return None
+
+    def _db(self, path):
+        f = self._open(path)
+        if f is None:
+            return None
+        try:
+            for sfx in ("-wal", "-shm"):
+                if Path(str(path) + sfx).is_symlink():
+                    return None
+            db = sqlite3.connect("file:" + urllib.parse.quote(str(path)) + "?mode=ro", uri=True, timeout=0.2)
+            db.execute("PRAGMA query_only=ON")
+            dl = time.monotonic() + 0.5
+            db.set_progress_handler(lambda: int(time.monotonic() > dl), 1000)
+            return db
+        except sqlite3.Error:
+            return None
+        finally:
+            f.close()
+
+    def _children(self, path, limit=4000):
+        try:
+            p = Path(path)
+            cur = p
+            while True:
+                if cur.is_symlink():
+                    return []
+                if cur == self.home or cur.parent == cur:
+                    break
+                cur = cur.parent
+            out = []
+            with os.scandir(p) as it:
+                for i, e in enumerate(it):
+                    if i >= limit:
+                        break
+                    st = e.stat(follow_symlinks=False)
+                    if st.st_uid == os.getuid() and not stat.S_ISLNK(st.st_mode) and not (st.st_mode & stat.S_IWOTH):
+                        out.append((Path(e.path), st))
+            return out
+        except OSError:
+            return []
+
+    def _tilde(self, cwd):
+        s = str(cwd or "").strip()
+        if not s:
+            return ""
+        h = str(self.home)
+        return "~" + s[len(h):] if s == h or s.startswith(h + "/") else s
+
+    def _make_row(self, provider, uid, updated, title, cwd="", can_reply=False, has_hist=True):
+        sid = "n-%s-%s" % (provider, uid)
+        fallback = "%s · %s" % ({"agy": "AGY", "codex": "Codex", "grok": "Grok"}.get(provider, provider.upper()), uid[:8])
+        clean = _clean_one_line(title) or fallback
+        tcwd = self._tilde(cwd)
+        return {
+            "id": sid, "name": clean, "real_name": clean, "base_name": clean,
+            "cwd": str(cwd or ""), "state": "done", "detail": tcwd,
+            "result": None, "sessionId": uid, "link": "",
+            "updated": float(updated or 0), "created": float(updated or 0),
+            "pid": None, "busy": None, "name_source": "native", "task": "",
+            "kind": provider, "source": "native", "provider": provider,
+            "native_session_id": uid,
+            "capabilities": {"screen": False, "reply": bool(can_reply), "history": bool(has_hist),
+                             "upload": False, "archive": False, "stop": False, "permissions": False},
+        }
+
+    def _codex(self, now, target_uid=None):
+        db = self._db(self.home / ".codex/state_5.sqlite")
+        if db is None:
+            return []
+        try:
+            cols = {r[1] for r in db.execute("PRAGMA table_info(threads)").fetchall()}
+            t_col = "title" if "title" in cols else "''"
+            f_col = "first_user_message" if "first_user_message" in cols else "''"
+            sql = "SELECT id, rollout_path, updated_at, cwd, %s, %s FROM threads WHERE archived=0" % (t_col, f_col)
+            if "source" in cols:
+                sql += " AND source IN ('cli','vscode','exec')"
+            args = []
+            if target_uid:
+                sql += " AND id=?"
+                args.append(target_uid)
+            else:
+                sql += " AND updated_at>?"
+                args.append(now - NATIVE_RECENT)
+            recs = db.execute(sql + " ORDER BY updated_at DESC LIMIT ?", args + [NATIVE_KEEP]).fetchall()
+        except sqlite3.Error:
+            return []
+        finally:
+            db.close()
+        can_reply = bool(self.codex_bin())
+        rows = []
+        for uid, rollout, modified, cwd, title, first_msg in recs:
+            uid = str(uid or "").lower()
+            if not re.fullmatch(NATIVE_UUID_RE, uid):
+                continue
+            has_hist = False
+            if rollout:
+                rp = Path(rollout)
+                try:
+                    rel = rp.relative_to(self.home / ".codex/sessions")
+                    if ".." not in rel.parts:
+                        self._paths[("codex", uid)] = rp
+                        has_hist = True
+                except ValueError:
+                    pass
+            ttl = _clean_one_line(title) or _clean_one_line(first_msg)
+            if not ttl and has_hist:
+                ttl = self._codex_head_title(self._paths[("codex", uid)])
+            try:
+                ts = float(modified)
+                if ts > 1e12:
+                    ts /= 1000.0
+            except (TypeError, ValueError):
+                ts = 0.0
+            rows.append(self._make_row("codex", uid, ts, ttl, cwd or "", can_reply=can_reply, has_hist=has_hist))
+        return rows
+
+    def _codex_head_title(self, path):
+        f = self._open(path)
+        if f is None:
+            return ""
+        try:
+            raw = f.read(NATIVE_HEAD_MAX)
+        finally:
+            f.close()
+        for ln in raw.splitlines():
+            try:
+                d = json.loads(ln)
+            except ValueError:
+                continue
+            p = d.get("payload") if isinstance(d, dict) and d.get("type") == "response_item" else None
+            if isinstance(p, dict) and p.get("type") == "message" and p.get("role") == "user":
+                txt = self._extract_blocks(p.get("content"))
+                if txt and not txt.startswith(("# AGENTS.md", "<environment_context>", "<permissions instructions>")):
+                    return _clean_one_line(txt)
+        return ""
+
+    @staticmethod
+    def _extract_blocks(content):
+        if isinstance(content, str):
+            return content.strip()
+        if isinstance(content, list):
+            return "\n".join(x["text"] for x in content if isinstance(x, dict)
+                             and x.get("type") in ("text", "input_text", "output_text")
+                             and isinstance(x.get("text"), str)).strip()
+        return ""
+
+    @staticmethod
+    def _clean_agy_user(content):
+        if not isinstance(content, str):
+            return ""
+        m = re.search(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", content, re.DOTALL)
+        if m:
+            return m.group(1).strip()
+        cleaned = _AGY_TAG_RE.sub("", _AGY_META_RE.sub("", content)).strip()
+        return cleaned
+
+    def _agy_head_title(self, path):
+        f = self._open(path)
+        if f is None:
+            return ""
+        try:
+            raw = f.read(NATIVE_HEAD_MAX)
+        finally:
+            f.close()
+        fallback = ""
+        for ln in raw.splitlines():
+            try:
+                d = json.loads(ln)
+            except ValueError:
+                continue
+            if not isinstance(d, dict):
+                continue
+            if d.get("type") == "USER_INPUT":
+                txt = self._clean_agy_user(d.get("content"))
+                line = _clean_one_line(txt)
+                if line:
+                    return line
+            elif not fallback and d.get("type") == "SYSTEM_MESSAGE" and isinstance(d.get("content"), str):
+                c = d["content"]
+                m = re.search(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", c, re.DOTALL)
+                if m:
+                    fallback = _clean_one_line(m.group(1))
+        return fallback
+
+    def _agy(self, now, target_uid=None):
+        found = {}
+        for brain_rel in (".gemini/antigravity/brain", ".gemini/antigravity-cli/brain"):
+            for d_path, d_st in self._children(self.home / brain_rel):
+                if not stat.S_ISDIR(d_st.st_mode):
+                    continue
+                uid = d_path.name.lower()
+                if not re.fullmatch(NATIVE_UUID_RE, uid) or (target_uid and uid != target_uid):
+                    continue
+                sys_dirs = {p.name: (p, st) for p, st in self._children(d_path, 30)}
+                sg = sys_dirs.get(".system_generated")
+                if not sg or not stat.S_ISDIR(sg[1].st_mode):
+                    continue
+                log_dirs = {p.name: (p, st) for p, st in self._children(sg[0], 20)}
+                lg = log_dirs.get("logs")
+                if not lg or not stat.S_ISDIR(lg[1].st_mode):
+                    continue
+                files = {p.name: (p, st) for p, st in self._children(lg[0], 20)}
+                tr = files.get("transcript.jsonl")
+                if not tr or not stat.S_ISREG(tr[1].st_mode):
+                    continue
+                mt = tr[1].st_mtime
+                if not target_uid and mt <= now - NATIVE_RECENT:
+                    continue
+                prev = found.get(uid)
+                if prev is None or mt > prev[0]:
+                    found[uid] = (mt, tr[0], True)
+        for p, st in self._children(self.home / ".gemini/antigravity-cli/conversations"):
+            if not stat.S_ISREG(st.st_mode) or not p.name.endswith(".db"):
+                continue
+            uid = p.stem.lower()
+            if not re.fullmatch(NATIVE_UUID_RE, uid) or uid in found or (target_uid and uid != target_uid):
+                continue
+            if not target_uid and st.st_mtime <= now - NATIVE_RECENT:
+                continue
+            db = self._db(p)
+            if db is None:
+                continue
+            try:
+                if db.execute("SELECT 1 FROM parent_references LIMIT 1").fetchone():
+                    continue
+                if not db.execute("SELECT 1 FROM trajectory_meta LIMIT 1").fetchone():
+                    continue
+                found[uid] = (st.st_mtime, None, False)
+            except sqlite3.Error:
+                continue
+            finally:
+                db.close()
+        rows = []
+        for uid, (mt, tr_path, has_hist) in sorted(found.items(), key=lambda kv: -kv[1][0])[:NATIVE_KEEP]:
+            ttl = ""
+            if tr_path is not None:
+                self._paths[("agy", uid)] = tr_path
+                ttl = self._agy_head_title(tr_path)
+            rows.append(self._make_row("agy", uid, mt, ttl, str(self.home), can_reply=False, has_hist=has_hist))
+        return rows
+
+    @staticmethod
+    def _clean_grok_user(text):
+        m = _GROK_QUERY_RE.search(text)
+        if m:
+            return m.group(1).strip()
+        cleaned = _GROK_NOISE_RE.sub("", text).strip()
+        return cleaned
+
+    def _grok_head(self, path):
+        f = self._open(path)
+        if f is None:
+            return "", ""
+        try:
+            raw = f.read(NATIVE_HEAD_MAX)
+        finally:
+            f.close()
+        cwd = ""
+        for ln in raw.splitlines():
+            try:
+                d = json.loads(ln)
+            except ValueError:
+                continue
+            if not isinstance(d, dict) or d.get("type") != "user":
+                continue
+            raw_txt = self._extract_blocks(d.get("content"))
+            if not cwd:
+                wm = _GROK_WS_RE.search(raw_txt)
+                if wm:
+                    cwd = wm.group(1).strip()
+            clean = self._clean_grok_user(raw_txt)
+            line = _clean_one_line(clean)
+            if line:
+                return line, cwd
+        return "", cwd
+
+    def _grok(self, now, target_uid=None):
+        candidates = []
+        for entry, st in self._children(self.home / ".grok/sessions"):
+            if stat.S_ISREG(st.st_mode) and entry.name.endswith(".jsonl"):
+                uid = entry.stem.lower()
+                if re.fullmatch(NATIVE_UUID_RE, uid) and (target_uid == uid if target_uid else st.st_mtime > now - NATIVE_RECENT):
+                    candidates.append((st.st_mtime, uid, None, entry))
+            elif stat.S_ISDIR(st.st_mode):
+                for sdir, sst in self._children(entry, 250):
+                    uid = sdir.name.lower()
+                    if stat.S_ISDIR(sst.st_mode) and re.fullmatch(NATIVE_UUID_RE, uid):
+                        if target_uid == uid if target_uid else sst.st_mtime > now - NATIVE_RECENT:
+                            candidates.append((sst.st_mtime, uid, sdir / "summary.json", sdir / "chat_history.jsonl"))
+        rows, seen = [], set()
+        for mt, uid, sum_path, hist_path in sorted(candidates, key=lambda x: -x[0]):
+            if uid in seen:
+                continue
+            ttl, cwd = "", ""
+            if sum_path is not None:
+                f = self._open(sum_path)
+                if f is None:
+                    continue
+                try:
+                    raw = f.read(65537)
+                finally:
+                    f.close()
+                if len(raw) > 65536:
+                    continue
+                try:
+                    d = json.loads(raw)
+                except ValueError:
+                    continue
+                if not isinstance(d, dict):
+                    continue
+                info = d.get("info") if isinstance(d.get("info"), dict) else {}
+                if str(info.get("id") or "").lower() != uid:
+                    continue
+                if d.get("session_kind") not in ("interactive", "headless", None) or d.get("parent_session_id") or d.get("parent_agent_id"):
+                    continue
+                ttl = _clean_one_line(d.get("session_summary") or d.get("title") or "")
+                cwd = str(info.get("cwd") or "")
+            has_hist = False
+            hf = self._open(hist_path)
+            if hf is not None:
+                hf.close()
+                self._paths[("grok", uid)] = hist_path
+                has_hist = True
+                if not ttl or not cwd:
+                    h_ttl, h_cwd = self._grok_head(hist_path)
+                    ttl = ttl or h_ttl
+                    cwd = cwd or h_cwd
+            seen.add(uid)
+            rows.append(self._make_row("grok", uid, mt, ttl, cwd, can_reply=False, has_hist=has_hist))
+            if len(rows) >= NATIVE_KEEP:
+                break
+        return rows
+
+    def rows_map(self, now, ttl=5.0):
+        if not self.enabled():
+            return {}
+        with self._lock:
+            ts, cached = self._cache
+            if cached and 0 <= now - ts < ttl:
+                return dict(cached)
+            out = {}
+            for fn in (self._codex, self._agy, self._grok):
+                try:
+                    for r in fn(now):
+                        out[r["id"]] = r
+                except Exception:
+                    continue
+            self._cache = (now, out)
+            return dict(out)
+
+    def get(self, sid, now):
+        if not self.enabled():
+            return None
+        m = NATIVE_ID_RE.match(sid or "")
+        if not m:
+            return None
+        cur = self.rows_map(now)
+        if sid in cur:
+            return cur[sid]
+        prov, uid = m.groups()
+        fn = {"codex": self._codex, "agy": self._agy, "grok": self._grok}[prov]
+        rows = fn(now, target_uid=uid)
+        return rows[0] if rows else None
+
+    def history_page(self, sid, before=None):
+        m = NATIVE_ID_RE.match(sid or "")
+        if not m or not self.enabled():
+            return [], False
+        prov, uid = m.groups()
+        if (prov, uid) not in self._paths:
+            self.get(sid, time.time())
+        path = self._paths.get((prov, uid))
+        if path is None:
+            return [], False
+        f = self._open(path)
+        if f is None:
+            return [], False
+        try:
+            size = os.fstat(f.fileno()).st_size
+            start = max(0, size - NATIVE_READ_MAX)
+            f.seek(start)
+            if start > 0:
+                f.readline(262144)
+            raw = f.read(NATIVE_READ_MAX)
+        finally:
+            f.close()
+        out = []
+        for idx, line in enumerate(raw.splitlines()):
+            if not line or len(line) > 524288:
+                continue
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(d, dict):
+                continue
+            role, text, ts, entry_id = "", "", "", ""
+            if prov == "agy":
+                kind = d.get("type")
+                ts = d.get("created_at") if isinstance(d.get("created_at"), str) else ""
+                entry_id = "agy-%s-%s" % (uid[:8], d.get("step_index", idx))
+                if kind == "USER_INPUT":
+                    role, text = "user", self._clean_agy_user(d.get("content"))
+                elif kind == "PLANNER_RESPONSE" and isinstance(d.get("content"), str) and d["content"].strip():
+                    role, text = "assistant", d["content"].strip()
+            elif prov == "codex":
+                if d.get("type") != "response_item":
+                    continue
+                p = d.get("payload") if isinstance(d.get("payload"), dict) else {}
+                if p.get("type") != "message":
+                    continue
+                role = p.get("role") or ""
+                text = self._extract_blocks(p.get("content"))
+                if text.startswith(("# AGENTS.md", "<environment_context>", "<permissions instructions>")):
+                    continue
+                ts = d.get("timestamp") if isinstance(d.get("timestamp"), str) else ""
+                entry_id = str(p.get("id") or hashlib.sha256(line).hexdigest()[:24])
+            elif prov == "grok":
+                role = d.get("type") or ""
+                raw_txt = self._extract_blocks(d.get("content"))
+                text = self._clean_grok_user(raw_txt) if role == "user" else raw_txt
+                if role == "user" and (not text or text.startswith(("<user_info>", "<rules>", "<system-reminder>"))):
+                    continue
+                ts = d.get("timestamp") if isinstance(d.get("timestamp"), str) else ""
+                entry_id = str(d.get("id") or hashlib.sha256(line).hexdigest()[:24])
+            if role not in ("user", "assistant") or not text.strip():
+                continue
+            clipped = text.strip()[:4000]
+            if role == "user":
+                out.append({"role": "user", "text": clipped, "uuid": entry_id, "ts": ts})
+            else:
+                out.append({"role": "assistant", "html": md_to_html(clipped, web=True), "uuid": entry_id, "ts": ts, "files": []})
+        if before:
+            at = next((i for i, h in enumerate(out) if h.get("uuid") == before), -1)
+            if at < 0:
+                return [], False
+            return out[max(0, at - HISTORY_LIMIT):at], at > HISTORY_LIMIT or start > 0
+        more = len(out) > HISTORY_LIMIT or start > 0
+        return out[-HISTORY_LIMIT:], more
+
+    def send(self, sid, text, runner=None):
+        m = NATIVE_ID_RE.match(sid or "")
+        if not m or m.group(1) != "codex":
+            return False, _t(NATIVE_READ_ONLY)
+        cbin = self.codex_bin()
+        if not cbin:
+            return False, _t(NATIVE_READ_ONLY)
+        uid = m.group(2)
+        if not self._codex(time.time(), target_uid=uid):
+            return False, _t("No such session")
+        cmd = [cbin, "queue", "--thread", uid, "--message", text]
+        if runner is not None:
+            rc, _ = runner(cmd, timeout=15)
+            return (True, None) if rc == 0 else (False, _t("Codex queue failed"))
+        try:
+            r = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15, check=False)
+        except (OSError, subprocess.SubprocessError):
+            return False, _t("Codex queue failed")
+        if r.returncode != 0:
+            return False, _t("Codex queue failed")
+        return True, None
 
 
 def herdr_binding(agent):
@@ -4393,7 +4936,7 @@ RESPONDER_TIMEOUT = 600  # s: a question without a result by then is given up, s
 
 def quota_stop(ev):
     """The stop is a shared quota or an empty balance: a fresh session would hit it too."""
-    return bool(re.search(r"rate_limit|session limit|usage limit|hit your limit|credit balance", json.dumps(ev, default=str), re.I))
+    return bool(re.search(r"rate_limit|session limit|usage limit|weekly limit|hit your (?:\w+ )?limit|credit balance", json.dumps(ev, default=str), re.I))
 
 
 def engine_quota(out):
@@ -5451,6 +5994,8 @@ class Bot:
         self._hud_born = {}      # sid -> (state, since): when the HUD saw the session enter its current state
         self._hud_stopped = {}   # sid -> clock() of the last stop the HUD reported as ok
         self.last_forward_text = {}
+        self.native = LocalNativeSessions(getattr(cfg, "home", None))
+        self._codex_runs = {}    # c-<8hex> -> in-memory headless codex exec run dict
         self.turn_forwarded = set()
         self.api_lock = threading.RLock()
         self._rewidth_at = {}  # sid -> when the mini-app screen last re-rendered it
@@ -8638,6 +9183,16 @@ class Bot:
             base.setdefault("real_name", base["name"])
             base.setdefault("base_name", base["name"])
             return base
+        if is_native(sid):
+            if sid in self._codex_runs:
+                return dict(self._codex_runs[sid])
+            nat = self.native.get(sid, self.clock())
+            if nat:
+                return dict(nat)
+            return {"id": sid, "name": sid, "real_name": sid, "base_name": sid, "cwd": "", "state": "done",
+                    "detail": "", "result": None, "sessionId": "", "link": "", "updated": 0,
+                    "kind": "native", "source": "native", "provider": "unknown",
+                    "capabilities": {"screen": False, "reply": False, "upload": False, "archive": False, "stop": False, "permissions": False}}
         base = dict(self.known.get(sid) or {"id": sid, "name": sid, "cwd": "", "state": "working",
                                             "detail": "", "result": None, "sessionId": "", "link": "",
                                             "updated": 0})
@@ -10741,12 +11296,16 @@ class Bot:
 
     def api_row(self, uid, sid, now):
         info = self.session_info(sid)
-        old = self.is_old(sid)
-        archived = self.is_archived(sid)
-        parts = (self.ask_parts(info) if not old and not archived and info["state"] in ("working", "blocked")
+        native = is_native(sid)
+        old = False if native else self.is_old(sid)
+        archived = False if native else self.is_archived(sid)
+        parts = (self.ask_parts(info) if not native and not old and not archived and info["state"] in ("working", "blocked")
                  else None)
         ask = (parts[0]["question"], [o["label"] for o in parts[0]["options"]]) if parts else None
         state = info["state"]
+        perm = False if (native or old or archived) else self.perm_flag(sid, state)
+        raw_det = info.get("detail") or info.get("result") or ""
+        limited = bool(not native and not old and not archived and state == "blocked" and not ask and not perm and quota_stop(raw_det))
         if archived:
             group = "archived"
         elif old:
@@ -10757,16 +11316,20 @@ class Bot:
             group = "done"
         else:
             group = "work"
-        k = self.chain_k(sid)
+        k = 1 if native else self.chain_k(sid)
         kid = self.chain_child(sid) if old else None
-        detail = (_t("question: %s") % ask[0]) if ask else humanize_detail(info["detail"] or info["result"] or "")
-        perm = False if (old or archived) else self.perm_flag(sid, state)
+        detail = (_t("question: %s") % ask[0]) if ask else humanize_detail(raw_det)
+        prov_raw = str(info.get("provider") or info.get("kind") or "claude").lower()
+        provider = {"gemini": "agy", "antigravity": "agy", "claude_code": "claude", "sdk": "claude"}.get(prov_raw, prov_raw if prov_raw in ("claude", "codex", "agy", "grok") else "claude")
+        extra_caps = ({k2: info.get(k2) for k2 in ("binding", "capabilities", "native_session_id")} if is_herdr(sid)
+                      else ({k2: info.get(k2) for k2 in ("capabilities", "native_session_id") if info.get(k2) is not None} if native else {}))
         return {"id": sid, "name": info["name"], "base_name": info.get("base_name") or info["name"], "k": k,
-                "group": group, "state": state, "failed": state == "failed", "detail": detail,
+                "group": group, "state": state, "failed": state == "failed", "limited": limited, "detail": detail,
                 "ago": ago_short(info["updated"], now), "updated": info["updated"],
-                "kind": info.get("kind") or "claude", "source": info.get("source") or "claude",
-                **({k: info.get(k) for k in ("provider", "binding", "capabilities", "native_session_id")} if is_herdr(sid) else {}),
-                "herdr": is_herdr(sid), "sdk": is_sdk(sid), "thread": self._th(uid, sid),
+                "kind": info.get("kind") or "claude", "source": info.get("source") or "claude", "provider": provider,
+                **extra_caps,
+                "herdr": is_herdr(sid), "native": native, "sdk": is_sdk(sid),
+                "thread": None if native else self._th(uid, sid),
                 **({"auto": info.get("auto", [])[-20:]} if is_sdk(sid) else {}),
                 "perm": perm, "perm_title": self.perm_title(sid) if perm else "",
                 "perm_body": (short(self.perm_body(sid), 200) or None) if perm else None,
@@ -10774,8 +11337,9 @@ class Bot:
                                   "n": parts[2], "step": parts[1],
                                   "options": [{"label": o["label"], "description": o["description"]}
                                               for o in parts[0]["options"][:4]]} if parts else None,
-                "topic": sid in self.store.chat(uid)["topics"], "watched": self.is_watched(sid),
-                "current": (not old) and k >= 2, "archived_at": self.archived_at(sid),
+                "topic": False if native else (sid in self.store.chat(uid)["topics"]),
+                "watched": False if native else self.is_watched(sid),
+                "current": (not old) and k >= 2, "archived_at": None if native else self.archived_at(sid),
                 "into": {"id": kid, "name": self.display_name(kid)} if kid else None,
                 "ask": {"question": ask[0], "options": ask[1]} if ask else None}
 
@@ -10786,6 +11350,12 @@ class Bot:
     def api_sessions(self, uid):
         now = self.clock()
         rows = [self.api_row(uid, sid, now) for sid in self.api_ids()]
+        for csid in list(self._codex_runs):
+            rows.append(self.api_row(uid, csid, now))
+        seen_native = {r.get("native_session_id") for r in rows if r.get("native_session_id")}
+        for nsid, ninfo in self.native.rows_map(now).items():
+            if ninfo.get("native_session_id") not in seen_native:
+                rows.append(self.api_row(uid, nsid, now))
         rows.sort(key=lambda r: -r["updated"])
         return {"quota": dict(self.api_quota(), pinned=self.quota_pinned()), "topics": bool(self.topics_enabled),
                 "bot": self.bot_username, "lang": LANG,
@@ -10797,6 +11367,10 @@ class Bot:
     def api_history_page(self, sid, before=None):
         """-> (entries, more). Without `before`: the last HISTORY_LIMIT entries; with it: up to HISTORY_LIMIT entries
         right before the one with that uuid. `more`: whether older entries may exist (a cheap over-estimate)."""
+        if is_native(sid):
+            if sid in self._codex_runs:
+                return list(self._codex_runs[sid].get("history") or []), False
+            return self.native.history_page(sid, before=before)
         path = self.transcript_path(sid)
         try:
             st = os.stat(path)
@@ -10883,14 +11457,15 @@ class Bot:
         row = self.api_row(uid, sid, now)
         info = self.session_info(sid)
         hist, more = self.api_history_page(sid)
-        parent, kid = self.chain_parent(sid), self.chain_child(sid)
+        native = is_native(sid)
+        parent, kid = (None, None) if native else (self.chain_parent(sid), self.chain_child(sid))
         row.update({"cwd": tilde(info["cwd"]), "result": info["result"],
                     "prev": {"id": parent, "name": self.display_name(parent)} if parent else None,
                     "next": {"id": kid, "name": self.display_name(kid)} if kid else None,
                     "history": hist, "history_more": more,
-                    "subagents_count": self.subagents_count(sid), "lang": LANG,
-                    "question": self.api_question_view(self.api_question_obj(uid, sid)),
-                    "perm": None if (self.is_old(sid) or self.is_archived(sid)) else self.perm_view(sid, info["state"])})
+                    "subagents_count": {"working": 0, "total": 0} if native else self.subagents_count(sid), "lang": LANG,
+                    "question": None if native else self.api_question_view(self.api_question_obj(uid, sid)),
+                    "perm": None if (native or self.is_old(sid) or self.is_archived(sid)) else self.perm_view(sid, info["state"])})
         return row
 
     # ---- session subagents: read-only
@@ -11006,6 +11581,33 @@ class Bot:
     def api_send(self, uid, sid, text, key=None, binding=None):
         if is_herdr(sid):
             return {"ok": False, "code": "unsupported", "error": HERDR_READ_ONLY}
+        if is_native(sid):
+            m = NATIVE_ID_RE.match(sid or "")
+            if not m or m.group(1) != "codex":
+                return {"ok": False, "code": "unsupported", "error": _t(NATIVE_READ_ONLY)}
+            text = (text or "").strip()
+            if not text:
+                return {"ok": False, "error": _t("Empty message"), "code": "empty"}
+            if len(text.encode()) > 16000:
+                return {"ok": False, "error": _t("Message too long"), "code": "error"}
+            k_pair = (sid, str(key)[:64]) if key else None
+            if k_pair:
+                with self._send_keys_lock:
+                    now = self.clock()
+                    if k_pair in self._send_keys:
+                        ent = self._send_keys[k_pair]
+                        ent[1].wait(SEND_KEY_WAIT)
+                        return dict(ent[2][0] if ent[2] else {"ok": False, "error": _t("Not sent, try again"), "code": "pending"}, dup=True)
+                    self._send_keys[k_pair] = (now, threading.Event(), [])
+            ok, err = self.native.send(sid, text, runner=self.run)
+            res = {"ok": True, "error": None, "code": None, "mode": "queued"} if ok else {"ok": False, "error": err, "code": "error"}
+            if k_pair:
+                with self._send_keys_lock:
+                    ent = self._send_keys[k_pair] if ok else self._send_keys.pop(k_pair, None)
+                if ent:
+                    ent[2].append(res)
+                    ent[1].set()
+            return res
         text = (text or "").strip()
         if not text:
             return {"ok": False, "error": _t("Empty message"), "code": "empty"}
@@ -12143,7 +12745,14 @@ class Bot:
             models["labels"] = {}
             for x in shown:
                 models["labels"].setdefault(x, model_label(x))
-            return {"dirs": clean_dirs, "models": models}
+            home = getattr(self.cfg, "home", os.path.expanduser("~"))
+            harnesses = {
+                "claude": (not self.claude_missing()) or self.sdk_ready(),
+                "codex": bool(self.native.codex_bin()),
+                "agy": bool(shutil.which(os.environ.get("CC_GEMINI_BIN") or os.path.join(home, ".local/bin/agy")) or shutil.which("agy")),
+                "grok": bool(shutil.which(os.environ.get("CC_GROK_BIN") or os.path.join(home, ".local/bin/grok")) or shutil.which("grok")),
+            }
+            return {"dirs": clean_dirs, "models": models, "harnesses": harnesses}
 
         if len(q) > 4096:
             return 400, {"error": "query too long"}
@@ -12204,6 +12813,54 @@ class Bot:
             (k for k, p in MODEL_PRESETS.items() if p["base"] == env.get("CC_SDK_BASE_URL", "") and p["base"] is not None
              and k != "custom"), "custom")
 
+    def start_codex_task(self, cwd, prompt, model=""):
+        cbin = self.native.codex_bin()
+        sid = "c-" + secrets.token_hex(4)
+        now = self.clock()
+        title = _clean_one_line(prompt) or "Codex task"
+        ts0 = datetime.now(timezone.utc).isoformat()
+        rec = {
+            "id": sid, "name": title, "real_name": title, "base_name": title,
+            "cwd": cwd, "state": "working", "detail": "codex exec", "result": None,
+            "sessionId": "", "link": "", "updated": now, "created": now,
+            "kind": "codex", "source": "native", "provider": "codex",
+            "capabilities": {"screen": False, "reply": False, "upload": False,
+                             "archive": False, "stop": False, "permissions": False},
+            "history": [{"role": "user", "text": prompt[:4000], "uuid": sid + "-u0", "ts": ts0}],
+        }
+        self._codex_runs[sid] = rec
+        while len(self._codex_runs) > 40:
+            oldest = next((k for k, v in self._codex_runs.items() if v.get("state") != "working"), None)
+            if not oldest:
+                break
+            self._codex_runs.pop(oldest, None)
+
+        def _worker():
+            cmd = [cbin, "exec", "--skip-git-repo-check", "-C", cwd]
+            if model:
+                cmd += ["-m", model]
+            cmd += ["--", prompt]
+            rc, out = self.run(cmd, timeout=1800)
+            reply = (out or "").strip()
+            done_now = self.clock()
+            hist = list(rec["history"])
+            if reply:
+                clipped = reply[-4000:]
+                hist.append({"role": "assistant", "html": md_to_html(clipped, web=True),
+                             "uuid": sid + "-a1", "ts": datetime.now(timezone.utc).isoformat(), "files": []})
+            rec.update({
+                "state": "done" if rc == 0 else "failed",
+                "detail": short(_clean_one_line(reply[-600:]) or ("codex exited %s" % rc), 140),
+                "result": reply[-4000:] if reply else None,
+                "updated": done_now,
+                "history": hist,
+            })
+            with self.native._lock:
+                self.native._cache = (0.0, {})
+
+        self.spawn(_worker)
+        return sid
+
     def api_new(self, uid, body):
         files = []
         if "raw" in body:
@@ -12225,20 +12882,31 @@ class Bot:
             sdk_val = fields.get("sdk")
             sdk = str(sdk_val).lower() in ("1", "true")
             model = str(fields.get("model") or "").strip()
+            engine = str(fields.get("engine") or "claude").strip().lower()
         else:
             text = str(body.get("text") or "").strip()
             cwd = os.path.expanduser(str(body.get("cwd") or self.cfg.default_cwd))
             sdk = body.get("sdk") is True
             model = str(body.get("model") or "").strip()  # this session only; empty: the default
+            engine = str(body.get("engine") or "claude").strip().lower()
 
         if not text:
             return 400, {"ok": False, "error": _t("Describe the task")}
         if not os.path.isdir(cwd):
             return 400, {"ok": False, "error": _t("Folder not found")}
-        if model and not (_MODEL_NAME.fullmatch(model) if sdk or self.claude_missing() else model in MODEL_CHOICES["claude_login"]):
-            return 400, {"ok": False, "error": "model"}
-        if sdk and not self.sdk_ready(True):
-            return 400, {"ok": False, "error": _t("The SDK runner is not available")}
+        if engine not in ("claude", "codex"):
+            return 400, {"ok": False, "error": _t("Start AGY or Grok from the terminal command shown in the form")}
+        if engine == "codex":
+            if model and not _MODEL_NAME.fullmatch(model):
+                return 400, {"ok": False, "error": "model"}
+            cbin = self.native.codex_bin()
+            if not cbin:
+                return 400, {"ok": False, "error": _t("Codex CLI is not installed on the server")}
+        else:
+            if model and not (_MODEL_NAME.fullmatch(model) if sdk or self.claude_missing() else model in MODEL_CHOICES["claude_login"]):
+                return 400, {"ok": False, "error": "model"}
+            if sdk and not self.sdk_ready(True):
+                return 400, {"ok": False, "error": _t("The SDK runner is not available")}
 
         folder = None
         saved = []
@@ -12251,6 +12919,9 @@ class Bot:
             except OSError:
                 return 500, {"ok": False, "error": _t("Could not save the file")}
             prompt = text + "\n\n" + files_message(saved, "")
+
+        if engine == "codex":
+            return 200, {"ok": True, "id": self.start_codex_task(cwd, prompt, model)}
 
         sid = self.do_new(uid, cwd, prompt, sdk, model)
         if not sid:
@@ -12330,7 +13001,8 @@ class Bot:
                 return self.api_new(uid, body)
         if len(parts) in (3, 4, 5) and parts[1] == "session":
             sid = parts[2]
-            if sid not in self.known:
+            known_native = is_native(sid) and (sid in self._codex_runs or self.native.get(sid, self.clock()) is not None)
+            if sid not in self.known and not known_native:
                 return 404, {"error": "no such session"}
             if len(parts) == 3:
                 return (200, self.api_session(uid, sid)) if method == "GET" else (405, {"error": "method"})
@@ -12340,8 +13012,10 @@ class Bot:
                 hist, more = self.api_history_page(sid, str(body.get("before") or "") or None)
                 return 200, {"history": hist, "more": more}
             if parts[3] == "subagents" and len(parts) == 4:  # read-only
-                return (200, self.api_subagents(sid)) if method == "GET" else (405, {"error": "method"})
+                return (200, {"subagents": []} if known_native else self.api_subagents(sid)) if method == "GET" else (405, {"error": "method"})
             if parts[3] == "subagent" and len(parts) == 5:
+                if known_native:
+                    return 404, {"error": "no such subagent"}
                 return self.api_subagent(sid, parts[4]) if method == "GET" else (405, {"error": "method"})
             if len(parts) == 5:
                 return 404, {"error": "not found"}
@@ -12349,10 +13023,14 @@ class Bot:
             if action == "screen":
                 if method != "GET":
                     return 405, {"error": "method"}
+                if known_native:
+                    return 200, {"ok": False, "screen": None, "error": _t(NATIVE_READ_ONLY)}
                 with self.api_lock:
                     return 200, self.api_screen(sid, (body or {}).get("binding"))
             if method != "POST":
                 return 405, {"error": "method"}
+            if known_native and action != "send":
+                return 403, {"ok": False, "error": _t(NATIVE_READ_ONLY)}
             if is_herdr(sid) and action not in ("send", "watch"):
                 return 403, {"ok": False, "error": _t("Not available for herdr agents")}
             if action == "perm":  # waits for the screen / the runner: only tmux.lock(sid), not the global lock

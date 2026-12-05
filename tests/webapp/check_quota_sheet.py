@@ -91,7 +91,7 @@ for _ in range(50):
     try: urllib.request.urlopen(QU + "/api/sessions", timeout=.3).close(); break
     except OSError: time.sleep(.1)
 try:
-  urllib.request.urlopen(urllib.request.Request(QU + "/api/quota/pins", data=json.dumps({"id": "glm", "on": True}).encode(), method="POST")).close()
+  urllib.request.urlopen(urllib.request.Request(QU + "/api/quota/pins", data=json.dumps({"id": "agy-3p", "on": True}).encode(), method="POST")).close()
   with sync_playwright() as pw:
     for eng in ("chromium", "webkit"):
         b = getattr(pw, eng).launch(); ctx = b.new_context(viewport={"width": 393, "height": 659}, has_touch=True, service_workers="block", locale="ru-RU")
@@ -101,8 +101,8 @@ try:
         tiles = p.locator("#lab-q .lqt:not([hidden])")
         check(tiles.count() >= 3, f"{eng}: waiters -> tiles are shown", tiles.count())
         labs = tiles.evaluate_all("ts => ts.map(t => t.getAttribute('aria-label'))")
-        check(any("GLM" in l and "88" in l for l in labs), f"{eng}: pinned GLM tile is shown with its value", labs)
-        check(p.locator("#lab-q .lqt.hot:not([hidden])").count() >= 1, f"{eng}: pinned GLM tile is hot")
+        check(any("AGY Claude/GPT" in l and "88" in l for l in labs), f"{eng}: pinned AGY Claude/GPT tile is shown with its value", labs)
+        check(p.locator("#lab-q .lqt.hot:not([hidden])").count() >= 1, f"{eng}: pinned AGY Claude/GPT tile is hot")
         b.close()
 finally:
     qsrv.kill(); _qdata.unlink(missing_ok=True)

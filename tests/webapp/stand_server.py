@@ -35,8 +35,8 @@ def quota_status(refreshed):
     return {"claude": dict(R["sessions"]["quota"], updated=now - 30), "can_refresh": True, "refreshed": refreshed, "updated": now - FILE_AGE[0], "min_interval": 300, "pins": list(PINS),
             "next_at": now + 60 if refreshed else None, "rows": [
                 {"id": "codex", "title": "Codex", "sub": "week", "pct": 41.0, "reset": "Thu 09:00", "hot": False},
-                {"id": "glm", "title": "GLM", "sub": "5 h", "pct": 88.0, "reset": "23:10", "hot": True},
-                {"id": "gemini", "title": "Gemini", "sub": "day", "pct": 12.0, "reset": None, "hot": False},
+                {"id": "agy-3p", "title": "AGY Claude/GPT", "sub": "5 h", "pct": 88.0, "reset": "23:10", "hot": True},
+                {"id": "agy-gemini", "title": "AGY Gemini", "sub": "pool", "pct": 18.0, "reset": None, "hot": False},
                 {"id": "mem", "title": "Shared memory", "sub": "12 480 notes · indexed 2 min ago", "pct": None, "reset": None, "hot": False}]}
 
 def read_data():
@@ -169,6 +169,8 @@ class H(http.server.BaseHTTPRequestHandler):
                     elif name:
                         fields[name] = part.get_content().strip()
                 new_data = {"text": fields.get("text", ""), "cwd": fields.get("cwd", ""), "files": filenames}
+                if fields.get("engine"):
+                    new_data["engine"] = fields["engine"]
             else:
                 try:
                     new_data = json.loads(raw or b"{}")
@@ -181,8 +183,9 @@ class H(http.server.BaseHTTPRequestHandler):
             with DATA_LOCK:  # in memory only: the shared fixture file stays clean for other checks
                 sid = "n%07x" % (len(NEW) + 0x1000)
                 name = (new_data.get("text") or "New session")[:40]
+                eng = new_data.get("engine") or "claude"
                 NEW.insert(0, {"id": sid, "name": name, "base_name": name, "k": 1, "group": "work", "state": "work", "failed": False, "detail": "Working", "ago": "now",
-                               "updated": int(time.time()), "topic": True, "watched": False, "current": False, "archived_at": None, "into": None, "ask": None, "kind": "claude", "cwd": new_data.get("cwd") or "~"})
+                               "updated": int(time.time()), "topic": True, "watched": False, "current": False, "archived_at": None, "into": None, "ask": None, "kind": eng, "provider": eng, "cwd": new_data.get("cwd") or "~"})
             return self.j({"ok": True, "menu": False, "id": sid})
         if len(parts) == 4 and parts[:2] == ["api", "session"] and parts[3] == "key":  # как сервер: клавиша в терминал, в ответе экран
             key = json.loads(raw or b"{}").get("key")
@@ -429,7 +432,7 @@ class H(http.server.BaseHTTPRequestHandler):
         if p == "/api/dirs":  # models as the real api_dirs: Claude Code (TUI) + the SDK runner's provider
             q_val = (q.get("q") or [None])[0]
             if not q_val:
-                return self.j({"models": {"labels": {"fable": "Fable 5.2", "opus": "Opus 5.5", "sonnet": "Sonnet 5.5", "haiku": "Haiku 5.5", "claude-fable-5-1": "Fable 5.1"}, "claude": ["fable", "opus", "sonnet", "haiku", "claude-fable-5-1"], "sdk": {"provider": "glm", "title": "GLM", "model": "glm-5.3", "models": ["glm-5.3"]}}, **R["dirs"]})
+                return self.j({"models": {"labels": {"fable": "Fable 5.2", "opus": "Opus 5.5", "sonnet": "Sonnet 5.5", "haiku": "Haiku 5.5", "claude-fable-5-1": "Fable 5.1"}, "claude": ["fable", "opus", "sonnet", "haiku", "claude-fable-5-1"], "sdk": {"provider": "glm", "title": "GLM", "model": "glm-5.3", "models": ["glm-5.3"]}}, "harnesses": {"claude": True, "codex": True, "agy": True, "grok": True}, **R["dirs"]})
             if len(q_val) > 4096:
                 return self.j({"error": "too long"}, 400)
             SYNTH_TREE = ["~/code/zidos-pager", "~/code/zidos-core", "~/srv/vaultwarden", "~/.workflow"]

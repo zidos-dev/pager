@@ -13991,3 +13991,172 @@ class MainArgsTests(unittest.TestCase):
             bot.assert_not_called()
             adopt.assert_not_called()
             self.assertIn("relay", err.getvalue())
+
+
+class MultiHarnessAndLimitTests(unittest.TestCase):
+    def test_quota_blocked_sessions_become_limit_group_not_wait(self):
+        w = WebEnv(self)
+        e = w.e
+        mk(e, "s-cred", "blocked", 1, name="Billing", detail="Credit balance is too low")
+        mk(e, "s-wkly", "blocked", 2, name="Weekly", detail="You've hit your weekly limit · resets Dec 6, 12pm (Europe/Belgrade)")
+        mk(e, "s-real", "blocked", 3, name="Human", detail="Waiting for confirmation")
+        e.bot.list_sessions(True)
+        rows = {r["id"]: r for r in w.req("GET", "/api/sessions")[1]["sessions"]}
+        self.assertTrue(rows["s-cred"]["limited"])
+        self.assertTrue(rows["s-wkly"]["limited"])
+        self.assertEqual(rows["s-real"]["group"], "wait")
+        self.assertFalse(rows["s-real"]["limited"])
+
+    def test_native_sessions_discover_codex_agy_grok_dedup_herdr_and_stay_out_of_store(self):
+        import sqlite3
+        w = WebEnv(self, topics=True)
+        e = w.e
+        home = e.bot.cfg.home
+        now = time.time()
+
+        # 1. Codex sqlite + rollout jsonl
+        codex_uid = "11111111-2222-3333-4444-555555555555"
+        codex_shared = "99999999-8888-7777-6666-555555555555"
+        os.makedirs(os.path.join(home, ".codex", "sessions", "2026", "12", "05"), exist_ok=True)
+        rollout = os.path.join(home, ".codex", "sessions", "2026", "12", "05", "rollout-%s.jsonl" % codex_uid)
+        with open(rollout, "w", encoding="utf-8") as f:
+            f.write(json.dumps({"timestamp": "2026-12-05T10:00:00Z", "type": "response_item",
+                                "payload": {"type": "message", "role": "user", "id": "m1",
+                                            "content": [{"type": "input_text", "text": "Fix Codex queue wiring"}]}}) + "\n")
+            f.write(json.dumps({"timestamp": "2026-12-05T10:00:05Z", "type": "response_item",
+                                "payload": {"type": "message", "role": "assistant", "id": "m2",
+                                            "content": [{"type": "output_text", "text": "Queue wired cleanly."}]}}) + "\n")
+        os.utime(rollout, (now, now))
+        db_path = os.path.join(home, ".codex", "state_5.sqlite")
+        con = sqlite3.connect(db_path)
+        con.execute("CREATE TABLE threads (id TEXT, rollout_path TEXT, updated_at INTEGER, source TEXT, cwd TEXT, title TEXT, archived INTEGER, first_user_message TEXT)")
+        con.execute("INSERT INTO threads VALUES (?, ?, ?, 'cli', ?, 'Codex Queue Task', 0, 'Fix Codex queue wiring')",
+                    (codex_uid, rollout, int(now), home))
+        con.execute("INSERT INTO threads VALUES (?, ?, ?, 'cli', ?, 'Shared Herdr Codex', 0, 'Shared prompt')",
+                    (codex_shared, rollout, int(now), home))
+        con.commit()
+        con.close()
+
+        # Fake codex executable under ~/.local/bin/codex
+        bin_dir = os.path.join(home, ".local", "bin")
+        os.makedirs(bin_dir, exist_ok=True)
+        cbin = os.path.join(bin_dir, "codex")
+        with open(cbin, "w", encoding="utf-8") as f:
+            f.write("#!/bin/sh\nexit 0\n")
+        os.chmod(cbin, 0o700)
+
+        # 2. AGY transcript.jsonl + symlink escape test
+        agy_uid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+        agy_logs = os.path.join(home, ".gemini", "antigravity", "brain", agy_uid, ".system_generated", "logs")
+        os.makedirs(agy_logs, exist_ok=True)
+        agy_tr = os.path.join(agy_logs, "transcript.jsonl")
+        with open(agy_tr, "w", encoding="utf-8") as f:
+            f.write(json.dumps({"step_index": 1, "type": "USER_INPUT", "created_at": "2026-12-05T11:00:00Z",
+                                "content": "<USER_REQUEST>\nAudit Zidos multi-harness UI\n</USER_REQUEST>"}) + "\n")
+            f.write(json.dumps({"step_index": 2, "type": "PLANNER_RESPONSE", "created_at": "2026-12-05T11:00:10Z",
+                                "content": "Audited all 4 harnesses."}) + "\n")
+        os.utime(agy_tr, (now, now))
+        # Symlinked AGY transcript must be ignored (O_NOFOLLOW)
+        evil_uid = "deadbeef-dead-beef-dead-beefdeadbeef"
+        evil_logs = os.path.join(home, ".gemini", "antigravity", "brain", evil_uid, ".system_generated", "logs")
+        os.makedirs(evil_logs, exist_ok=True)
+        os.symlink(os.path.join(e.tmp.name, "secret.txt"), os.path.join(evil_logs, "transcript.jsonl"))
+
+        # 3. Grok summary.json + chat_history.jsonl
+        grok_uid = "12345678-9abc-def0-1234-56789abcdef0"
+        grok_dir = os.path.join(home, ".grok", "sessions", "ws1", grok_uid)
+        os.makedirs(grok_dir, exist_ok=True)
+        with open(os.path.join(grok_dir, "summary.json"), "w", encoding="utf-8") as f:
+            json.dump({"session_kind": "interactive", "session_summary": "Grok router check",
+                       "info": {"id": grok_uid, "cwd": home}}, f)
+        with open(os.path.join(grok_dir, "chat_history.jsonl"), "w", encoding="utf-8") as f:
+            f.write(json.dumps({"type": "user", "id": "g1", "timestamp": "2026-12-05T12:00:00Z",
+                                "content": "<user_query>Check Grok quota window</user_query>"}) + "\n")
+            f.write(json.dumps({"type": "assistant", "id": "g2", "timestamp": "2026-12-05T12:00:04Z",
+                                "content": "Grok weekly quota is 1%."}) + "\n")
+        os.utime(grok_dir, (now, now))
+
+        # 4. Seed a Herdr session sharing `codex_shared` -> must deduplicate local n-codex-<codex_shared>!
+        e.bot.known["h-w1.p1"] = {
+            "id": "h-w1.p1", "name": "Live Herdr Codex", "cwd": home, "state": "working",
+            "detail": "", "result": None, "sessionId": codex_shared, "link": "",
+            "updated": now, "created": now, "kind": "codex", "source": "herdr",
+            "provider": "codex", "native_session_id": codex_shared,
+            "capabilities": {"screen": True, "reply": False, "upload": False, "archive": False, "stop": False, "permissions": False},
+        }
+        e.bot.last_full = {"h-w1.p1"}
+        e.bot.clock = lambda: now
+
+        st, data, _ = w.req("GET", "/api/sessions")
+        self.assertEqual(st, 200)
+        by_id = {r["id"]: r for r in data["sessions"]}
+        self.assertIn("n-codex-" + codex_uid, by_id)
+        self.assertNotIn("n-codex-" + codex_shared, by_id)  # deduplicated against Herdr!
+        self.assertIn("n-agy-" + agy_uid, by_id)
+        self.assertNotIn("n-agy-" + evil_uid, by_id)  # symlink rejected!
+        self.assertIn("n-grok-" + grok_uid, by_id)
+
+        self.assertEqual(by_id["n-agy-" + agy_uid]["name"], "Audit Zidos multi-harness UI")
+        self.assertEqual(by_id["n-agy-" + agy_uid]["provider"], "agy")
+        self.assertFalse(by_id["n-agy-" + agy_uid]["capabilities"]["reply"])
+        self.assertTrue(by_id["n-codex-" + codex_uid]["capabilities"]["reply"])
+
+        # Passive native sessions NEVER enter self.known, store.json, or Telegram forum topics
+        self.assertNotIn("n-agy-" + agy_uid, e.bot.known)
+        self.assertEqual(e.tg.of("createForumTopic"), [])
+        self.assertFalse(any(k.startswith("n-") for k in e.bot.store.chat(1)["topics"]))
+
+        # History endpoint works for AGY, Codex, Grok
+        st_a, det_a, _ = w.req("GET", "/api/session/n-agy-" + agy_uid)
+        self.assertEqual(st_a, 200)
+        self.assertEqual([h["role"] for h in det_a["history"]], ["user", "assistant"])
+        self.assertIn("Audit Zidos multi-harness UI", det_a["history"][0]["text"])
+
+        # Send queues for Codex and rejects AGY/Grok
+        queued = []
+        e.bot.run = lambda args, timeout=30, cwd=None, input_text=None: (queued.append(args) or (0, "ok"))
+        st_s, res_s, _ = w.req("POST", "/api/session/n-codex-%s/send" % codex_uid, {"text": "ping codex"})
+        self.assertEqual(st_s, 200)
+        self.assertTrue(res_s["ok"])
+        self.assertEqual(queued[-1], [cbin, "queue", "--thread", codex_uid, "--message", "ping codex"])
+
+        st_ro, res_ro, _ = w.req("POST", "/api/session/n-grok-%s/send" % grok_uid, {"text": "nope"})
+        self.assertEqual(st_ro, 200)
+        self.assertFalse(res_ro["ok"])
+
+        # CC_NATIVE_SESSIONS=off hides passive local sessions cleanly
+        with mock.patch.dict(os.environ, {"CC_NATIVE_SESSIONS": "off"}):
+            ids_off = {r["id"] for r in w.req("GET", "/api/sessions")[1]["sessions"]}
+            self.assertNotIn("n-agy-" + agy_uid, ids_off)
+
+    def test_api_new_codex_runs_headless_and_rejects_grok_agy(self):
+        w = WebEnv(self)
+        e = w.e
+        home = e.bot.cfg.home
+        bin_dir = os.path.join(home, ".local", "bin")
+        os.makedirs(bin_dir, exist_ok=True)
+        cbin = os.path.join(bin_dir, "codex")
+        with open(cbin, "w", encoding="utf-8") as f:
+            f.write("#!/bin/sh\nexit 0\n")
+        os.chmod(cbin, 0o700)
+
+        calls = []
+        e.bot.spawn = lambda fn, *a: fn(*a)
+        e.bot.run = lambda args, timeout=30, cwd=None, input_text=None: (calls.append(args) or (0, "Codex task finished."))
+
+        st, res, _ = w.req("POST", "/api/new", {"engine": "codex", "cwd": home, "text": "Run lint check"})
+        self.assertEqual(st, 200)
+        self.assertTrue(res["ok"])
+        csid = res["id"]
+        self.assertTrue(csid.startswith("c-"))
+        self.assertEqual(calls[-1], [cbin, "exec", "--skip-git-repo-check", "-C", home, "--", "Run lint check"])
+
+        det = w.req("GET", "/api/session/" + csid)[1]
+        self.assertEqual(det["provider"], "codex")
+        self.assertEqual(det["state"], "done")
+        self.assertEqual(len(det["history"]), 2)
+
+        for bad_eng in ("agy", "grok"):
+            st_b, res_b, _ = w.req("POST", "/api/new", {"engine": bad_eng, "cwd": home, "text": "hi"})
+            self.assertEqual(st_b, 400)
+            self.assertFalse(res_b["ok"])
