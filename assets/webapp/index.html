@@ -1673,6 +1673,7 @@ function renderList(){
   const nWait = S.filter(s => s.group === "wait" || s.perm).length;
   const card = s => {
     const tags = [];
+    if (s.current && S.some(o => o.into && o.into.id === s.id)) tags.push(`<span class="tag cur">${t("curVer")}</span>`);
     if (s.group === "old" && s.into) tags.push(`<span class="tag">${esc(t("contIn", {name: String(s.into.name).replace(/^🗂\s*/, "")}))}</span>`);
     if (s.group === "archived") tags.push(`<span class="tag">${t("stArchived")}</span>`);
     if (s.watched) tags.push(`<span class="tag">${t("watchedTag")}</span>`);
