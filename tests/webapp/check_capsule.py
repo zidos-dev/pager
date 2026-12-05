@@ -115,7 +115,7 @@ def clearance(page):
 def geometry(page, lang, width):
     cap = page.locator("#lab-fcap")
     box = cap.bounding_box()
-    check(abs(box["height"] - 60) <= 1, f"capsule height: {box}")
+    check(abs(box["height"] - 44) <= 1, f"capsule height: {box}")
     layout = cap.evaluate("""e=>{
       const s=getComputedStyle(e), list=document.getElementById('list-screen');
       return {padding:parseFloat(getComputedStyle(list).paddingBottom),
@@ -149,16 +149,18 @@ def geometry(page, lang, width):
             numeric:ns.fontVariantNumeric};
         }""")
         r, t, n = details["item"], details["text"], details["number"]
-        check(r["width"] >= 44 and r["height"] >= 44, f"{key}: small target: {r}")
+        check(r["width"] >= 44 and r["height"] >= 38, f"{key}: small target: {r}")
         check(details["scroll"] <= details["client"] and t["height"] <= details["line"] + 1,
               f"{key}: label clipped or wrapped: {details}")
-        check(n["top"] < t["top"] and n["bottom"] <= t["top"], f"{key}: number not above label")
-        for child in (t, n):
+        if n["width"] > 0:
+            check(n["left"] >= t["right"] - 1, f"{key}: number not inline after label: {details}")
+        for child in (t,) + ((n,) if n["width"] > 0 else ()):
             check(child["left"] >= r["left"] - 1 and child["right"] <= r["right"] + 1 and
                   child["top"] >= r["top"] and child["bottom"] <= r["bottom"],
                   f"{key}: content escapes target: {details}")
         label_size = "11px" if box["width"] < 340 else "12px"
-        check((details["numSize"], details["numWeight"]) == ("20px", "650") and
+        num_size = "10.5px" if box["width"] < 340 else "11px"
+        check((details["numSize"], details["numWeight"]) == (num_size, "500") and
               (details["textSize"], details["textWeight"]) == (label_size, "500") and
               "tabular-nums" in details["numeric"], f"{key}: typography: {details}")
 
