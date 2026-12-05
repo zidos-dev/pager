@@ -14160,3 +14160,80 @@ class MultiHarnessAndLimitTests(unittest.TestCase):
             st_b, res_b, _ = w.req("POST", "/api/new", {"engine": bad_eng, "cwd": home, "text": "hi"})
             self.assertEqual(st_b, 400)
             self.assertFalse(res_b["ok"])
+
+    def test_agy_skips_swarm_children_and_probes_and_reads_summaries_db(self):
+        import sqlite3
+        w = WebEnv(self)
+        e = w.e
+        home = e.bot.cfg.home
+        now = time.time()
+        e.bot.clock = lambda: now
+
+        # Seed conversation_summaries.db with 1 top-level human session, 1 child subagent, and 1 token refresh probe
+        top_uid = "11111111-aaaa-4444-8888-000000000001"
+        child_sum_uid = "22222222-bbbb-4444-8888-000000000002"
+        swarm_tr_uid = "33333333-cccc-4444-8888-000000000003"
+        probe_uid = "44444444-dddd-4444-8888-000000000004"
+        parent_db_uid = "55555555-eeee-4444-8888-000000000005"
+
+        ag_root = os.path.join(home, ".gemini", "antigravity")
+        os.makedirs(ag_root, exist_ok=True)
+        cs_path = os.path.join(ag_root, "conversation_summaries.db")
+        con = sqlite3.connect(cs_path)
+        con.execute("CREATE TABLE conversation_summaries (conversation_id TEXT, title TEXT, preview TEXT, workspace_uris TEXT, parent_conversation_id TEXT, nesting_depth INTEGER, last_modified_time TEXT)")
+        con.execute("CREATE TABLE conversations_fts (conversation_id TEXT, chunk_index INTEGER, user_body TEXT, agent_body TEXT)")
+        con.execute("INSERT INTO conversation_summaries VALUES (?, 'Human Top Session', 'preview text', ?, '', 0, '2026-12-06 00:01:00+00:00')",
+                    (top_uid, json.dumps(["file://" + home + "/code/mem"])))
+        con.execute("INSERT INTO conversations_fts VALUES (?, 0, 'Check mem quality', 'Scanned 19,935 facts.')", (top_uid,))
+        con.execute("INSERT INTO conversation_summaries VALUES (?, '', '', '', ?, 1, '2026-12-06 00:02:00+00:00')",
+                    (child_sum_uid, top_uid))
+        con.execute("INSERT INTO conversation_summaries VALUES (?, '', 'Return exactly: AGY_TOKEN_REFRESH_OK', '', '', 0, '2026-12-06 00:03:00+00:00')",
+                    (probe_uid,))
+        con.commit()
+        con.close()
+
+        # Brain transcripts: top_uid (valid), child_sum_uid (child in summaries), swarm_tr_uid (swarm SYSTEM_MESSAGE only), parent_db_uid (has parent_references in conversations/*.db)
+        def mk_brain(uid, lines):
+            d = os.path.join(ag_root, "brain", uid, ".system_generated", "logs")
+            os.makedirs(d, exist_ok=True)
+            p = os.path.join(d, "transcript.jsonl")
+            with open(p, "w", encoding="utf-8") as f:
+                for obj in lines:
+                    f.write(json.dumps(obj) + "\n")
+            os.utime(p, (now, now))
+
+        mk_brain(child_sum_uid, [{"type": "SYSTEM_MESSAGE", "content": "verifier child"}])
+        mk_brain(swarm_tr_uid, [
+            {"type": "SYSTEM_MESSAGE", "content": "The following is a <SYSTEM_MESSAGE>... You have just started. Your assignment (recorded on the board as #18):"},
+            {"type": "PLANNER_RESPONSE", "content": "Working on task"},
+        ])
+        mk_brain(probe_uid, [{"type": "USER_INPUT", "content": "Return exactly: AGY_TOKEN_REFRESH_OK"}])
+        mk_brain(parent_db_uid, [{"type": "USER_INPUT", "content": "<USER_REQUEST>Subagent task</USER_REQUEST>"}])
+
+        # Also create top_uid as a conversations/*.db entry (no brain transcript -> exercises FTS history fallback!)
+        conv_dir = os.path.join(home, ".gemini", "antigravity-cli", "conversations")
+        os.makedirs(conv_dir, exist_ok=True)
+        for uid, has_parent in ((top_uid, False), (parent_db_uid, True)):
+            dbp = os.path.join(conv_dir, uid + ".db")
+            c2 = sqlite3.connect(dbp)
+            c2.execute("CREATE TABLE parent_references (id TEXT)")
+            c2.execute("CREATE TABLE trajectory_meta (id TEXT)")
+            c2.execute("INSERT INTO trajectory_meta VALUES ('1')")
+            if has_parent:
+                c2.execute("INSERT INTO parent_references VALUES ('p1')")
+            c2.commit()
+            c2.close()
+            os.utime(dbp, (now, now))
+
+        rows = {r["id"]: r for r in w.req("GET", "/api/sessions")[1]["sessions"]}
+        self.assertIn("n-agy-" + top_uid, rows)
+        self.assertEqual(rows["n-agy-" + top_uid]["name"], "Human Top Session")
+        self.assertEqual(rows["n-agy-" + top_uid]["detail"], "~/code/mem")
+        self.assertNotIn("n-agy-" + child_sum_uid, rows)
+        self.assertNotIn("n-agy-" + swarm_tr_uid, rows)
+        self.assertNotIn("n-agy-" + probe_uid, rows)
+        self.assertNotIn("n-agy-" + parent_db_uid, rows)
+
+        det = w.req("GET", "/api/session/n-agy-" + top_uid)[1]
+        self.assertEqual([h["role"] for h in det["history"]], ["user", "assistant"])
+        self.assertIn("Check mem quality", det["history"][0]["text"])

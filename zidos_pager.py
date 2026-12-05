@@ -3332,7 +3332,7 @@ class LocalNativeSessions:
         except (OSError, ValueError):
             return None
 
-    def _db(self, path):
+    def _db(self, path, budget=2.5):
         f = self._open(path)
         if f is None:
             return None
@@ -3340,9 +3340,9 @@ class LocalNativeSessions:
             for sfx in ("-wal", "-shm"):
                 if Path(str(path) + sfx).is_symlink():
                     return None
-            db = sqlite3.connect("file:" + urllib.parse.quote(str(path)) + "?mode=ro", uri=True, timeout=0.2)
+            db = sqlite3.connect("file:" + urllib.parse.quote(str(path)) + "?mode=ro", uri=True, timeout=0.5)
             db.execute("PRAGMA query_only=ON")
-            dl = time.monotonic() + 0.5
+            dl = time.monotonic() + budget
             db.set_progress_handler(lambda: int(time.monotonic() > dl), 1000)
             return db
         except sqlite3.Error:
@@ -3487,35 +3487,95 @@ class LocalNativeSessions:
         cleaned = _AGY_TAG_RE.sub("", _AGY_META_RE.sub("", content)).strip()
         return cleaned
 
-    def _agy_head_title(self, path):
+    @staticmethod
+    def _uri_to_path(uris_raw):
+        if not isinstance(uris_raw, str) or not uris_raw.strip():
+            return ""
+        try:
+            arr = json.loads(uris_raw) if uris_raw.lstrip().startswith("[") else [uris_raw]
+        except ValueError:
+            arr = [uris_raw]
+        for u in (arr if isinstance(arr, list) else []):
+            if isinstance(u, str) and u.startswith("file:///"):
+                p = urllib.parse.unquote(u[7:])
+                if p and "\x00" not in p and "\n" not in p:
+                    return p[:1024]
+        return ""
+
+    def _agy_summaries(self):
+        meta = {}
+        for root_name in ("antigravity-cli", "antigravity"):
+            db = self._db(self.home / ".gemini" / root_name / "conversation_summaries.db")
+            if db is None:
+                continue
+            try:
+                tabs = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+                if "conversation_summaries" not in tabs:
+                    continue
+                cols = {r[1] for r in db.execute("PRAGMA table_info(conversation_summaries)").fetchall()}
+                want = [c for c in ("conversation_id", "title", "preview", "workspace_uris", "parent_conversation_id", "nesting_depth") if c in cols]
+                if "conversation_id" not in want:
+                    continue
+                order = " ORDER BY last_modified_time DESC" if "last_modified_time" in cols else ""
+                for row in db.execute("SELECT %s FROM conversation_summaries%s LIMIT 4000" % (",".join(want), order)).fetchall():
+                    rec = dict(zip(want, row))
+                    cid = str(rec.get("conversation_id") or "").lower()
+                    if not re.fullmatch(NATIVE_UUID_RE, cid):
+                        continue
+                    prev = meta.get(cid) or {}
+                    depth = rec.get("nesting_depth")
+                    is_parent = bool(rec.get("parent_conversation_id")) or (isinstance(depth, (int, float)) and depth > 0)
+                    meta[cid] = {
+                        "title": str(rec.get("title") or prev.get("title") or "").strip(),
+                        "preview": str(rec.get("preview") or prev.get("preview") or "").strip(),
+                        "cwd": self._uri_to_path(rec.get("workspace_uris") or "") or prev.get("cwd") or "",
+                        "parent": is_parent or prev.get("parent", False),
+                    }
+            except sqlite3.Error:
+                continue
+            finally:
+                db.close()
+        return meta
+
+    def _agy_head_meta(self, path):
         f = self._open(path)
         if f is None:
-            return ""
+            return "", "", False
         try:
             raw = f.read(NATIVE_HEAD_MAX)
         finally:
             f.close()
-        fallback = ""
-        for ln in raw.splitlines():
+        user_title, fallback, found_cwd, saw_user, saw_swarm_child = "", "", "", False, False
+        for ln in raw.splitlines()[:50]:
             try:
                 d = json.loads(ln)
             except ValueError:
                 continue
             if not isinstance(d, dict):
                 continue
-            if d.get("type") == "USER_INPUT":
-                txt = self._clean_agy_user(d.get("content"))
+            typ = d.get("type")
+            c = d.get("content") if isinstance(d.get("content"), str) else ""
+            if not found_cwd and "Active Workspace:" in c:
+                m_ws = re.search(r"Active Workspace:\s*(/\S+)", c)
+                if m_ws:
+                    found_cwd = m_ws.group(1)
+            if typ == "USER_INPUT" or d.get("source") in ("USER", "USER_EXPLICIT"):
+                saw_user = True
+                txt = self._clean_agy_user(c)
                 line = _clean_one_line(txt)
-                if line:
-                    return line
-            elif not fallback and d.get("type") == "SYSTEM_MESSAGE" and isinstance(d.get("content"), str):
-                c = d["content"]
-                m = re.search(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", c, re.DOTALL)
-                if m:
-                    fallback = _clean_one_line(m.group(1))
-        return fallback
+                if line and not user_title:
+                    user_title = line
+            elif typ == "SYSTEM_MESSAGE":
+                if "You have just started. Your assignment" in c or "<swarm_worker>" in c:
+                    saw_swarm_child = True
+                if not fallback:
+                    m = re.search(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", c, re.DOTALL)
+                    if m:
+                        fallback = _clean_one_line(m.group(1))
+        return (user_title or fallback), found_cwd, (saw_swarm_child and not saw_user)
 
     def _agy(self, now, target_uid=None):
+        summaries = self._agy_summaries()
         found = {}
         for brain_rel in (".gemini/antigravity/brain", ".gemini/antigravity-cli/brain"):
             for d_path, d_st in self._children(self.home / brain_rel):
@@ -3546,30 +3606,48 @@ class LocalNativeSessions:
             if not stat.S_ISREG(st.st_mode) or not p.name.endswith(".db"):
                 continue
             uid = p.stem.lower()
-            if not re.fullmatch(NATIVE_UUID_RE, uid) or uid in found or (target_uid and uid != target_uid):
+            if not re.fullmatch(NATIVE_UUID_RE, uid) or (target_uid and uid != target_uid):
                 continue
-            if not target_uid and st.st_mtime <= now - NATIVE_RECENT:
+            if not target_uid and st.st_mtime <= now - NATIVE_RECENT and uid not in found:
                 continue
             db = self._db(p)
             if db is None:
                 continue
             try:
-                if db.execute("SELECT 1 FROM parent_references LIMIT 1").fetchone():
+                tabs = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+                if "parent_references" in tabs and db.execute("SELECT 1 FROM parent_references LIMIT 1").fetchone():
+                    if not target_uid:
+                        found.pop(uid, None)
                     continue
-                if not db.execute("SELECT 1 FROM trajectory_meta LIMIT 1").fetchone():
-                    continue
-                found[uid] = (st.st_mtime, None, False)
+                if uid not in found:
+                    if "trajectory_meta" in tabs and not db.execute("SELECT 1 FROM trajectory_meta LIMIT 1").fetchone():
+                        continue
+                    found[uid] = (st.st_mtime, None, bool(uid in summaries))
             except sqlite3.Error:
                 continue
             finally:
                 db.close()
         rows = []
-        for uid, (mt, tr_path, has_hist) in sorted(found.items(), key=lambda kv: -kv[1][0])[:NATIVE_KEEP]:
-            ttl = ""
+        for uid, (mt, tr_path, has_hist) in sorted(found.items(), key=lambda kv: -kv[1][0]):
+            if len(rows) >= NATIVE_KEEP and not target_uid:
+                break
+            sm = summaries.get(uid) or {}
+            if not target_uid and sm.get("parent"):
+                continue
+            peek_ttl, peek_cwd, is_child = ("", "", False)
             if tr_path is not None:
+                peek_ttl, peek_cwd, is_child = self._agy_head_meta(tr_path)
+                if not target_uid and is_child:
+                    continue
                 self._paths[("agy", uid)] = tr_path
-                ttl = self._agy_head_title(tr_path)
-            rows.append(self._make_row("agy", uid, mt, ttl, str(self.home), can_reply=False, has_hist=has_hist))
+            ttl = _clean_one_line(sm.get("title")) or peek_ttl or _clean_one_line(sm.get("preview"))
+            probe_blob = "%s %s" % (ttl, sm.get("preview") or "")
+            if not target_uid and "AGY_TOKEN_REFRESH_OK" in probe_blob:
+                continue
+            if not target_uid and not ttl:
+                continue
+            cwd = sm.get("cwd") or peek_cwd or str(self.home)
+            rows.append(self._make_row("agy", uid, mt, ttl, cwd, can_reply=False, has_hist=has_hist))
         return rows
 
     @staticmethod
@@ -3695,6 +3773,38 @@ class LocalNativeSessions:
         rows = fn(now, target_uid=uid)
         return rows[0] if rows else None
 
+    def _agy_fts_history(self, uid):
+        for root_name in ("antigravity-cli", "antigravity"):
+            db = self._db(self.home / ".gemini" / root_name / "conversation_summaries.db")
+            if db is None:
+                continue
+            try:
+                tabs = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+                if "conversations_fts" not in tabs:
+                    continue
+                cols = {r[1] for r in db.execute("PRAGMA table_info(conversations_fts)").fetchall()}
+                if not {"conversation_id", "chunk_index", "user_body", "agent_body"}.issubset(cols):
+                    continue
+                chunks = db.execute(
+                    "SELECT chunk_index, user_body, agent_body FROM conversations_fts WHERE conversation_id=? AND chunk_index>=0 ORDER BY chunk_index ASC LIMIT 40",
+                    (uid,),
+                ).fetchall()
+                out = []
+                for cidx, ubody, abody in chunks:
+                    ut = self._clean_agy_user(ubody) if isinstance(ubody, str) else ""
+                    if ut.strip():
+                        out.append({"role": "user", "text": ut.strip()[:4000], "uuid": "agy-%s-u%s" % (uid[:8], cidx), "ts": ""})
+                    if isinstance(abody, str) and abody.strip():
+                        out.append({"role": "assistant", "html": md_to_html(abody.strip()[:4000], web=True),
+                                    "uuid": "agy-%s-a%s" % (uid[:8], cidx), "ts": "", "files": []})
+                if out:
+                    return out[-HISTORY_LIMIT:], False
+            except sqlite3.Error:
+                continue
+            finally:
+                db.close()
+        return [], False
+
     def history_page(self, sid, before=None):
         m = NATIVE_ID_RE.match(sid or "")
         if not m or not self.enabled():
@@ -3704,7 +3814,7 @@ class LocalNativeSessions:
             self.get(sid, time.time())
         path = self._paths.get((prov, uid))
         if path is None:
-            return [], False
+            return self._agy_fts_history(uid) if prov == "agy" and not before else ([], False)
         f = self._open(path)
         if f is None:
             return [], False
