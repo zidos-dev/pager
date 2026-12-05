@@ -850,6 +850,8 @@
   var pillRO=window.ResizeObserver?new ResizeObserver(placePill):null;
   D.addEventListener("keydown",function(e){
     if(e.key==="Escape"&&e.target.closest&&e.target.closest("#q-row")) return; // Escape в поиске закрывает только поиск
+    var sh=$("shade"), lb=$("lb");
+    if(e.key==="Escape"&&((sh&&!sh.hidden)||(lb&&!lb.hidden)||D.querySelector(".mn-root.mn-on"))) return; // верхний лист/меню/лайтбокс закрывается первым
     if(S.root&&S.own&&S.state==="open"&&S.sheet.contains(e.target)&&e.key==="Enter"&&(e.metaKey||e.ctrlKey)){
       e.preventDefault(); e.stopImmediatePropagation(); sendOwn(); return;
     }
@@ -928,10 +930,11 @@
 
   /* ---- построение ---- */
   function longLabel(k,raw){if(k!=="h5"&&k!=="d7")return raw;var ru=/[чд]/i.test(raw||"")||/ru/i.test(de.lang||"");return k==="h5"?(ru?"5 часов":"5 hours"):(ru?"7 дней":"7 days");}
+  function tileTitle(k,raw){if(k!=="h5"&&k!=="d7")return raw;var ru=/[чд]/i.test(raw||"")||/ru/i.test(de.lang||"");return k==="h5"?(ru?"Claude · 5 ч":"Claude · 5 h"):(ru?"Claude · 7 дн":"Claude · 7 d");}
   function ensureTile(k,raw){
     var t=tiles[k];if(t)return t;
     var root=document.getElementById("lab-q");
-    var tile=el("div","lqt"),lab=el("span","lql",longLabel(k,raw)),row=el("span","lqv"),num=el("span"),pc=el("span","lqp","%"),
+    var tile=el("div","lqt"),lab=el("span","lql",tileTitle(k,raw)),row=el("span","lqv"),num=el("span"),pc=el("span","lqp","%"),
         bd=el("span","lqb"),cap=el("span","lqc"),fill=el("i"),rs=el("span","lqr");
     row.appendChild(num);row.appendChild(pc);cap.appendChild(fill);cap.setAttribute("aria-hidden","true");
     [lab,row,bd,cap,rs].forEach(function(x){tile.appendChild(x);});

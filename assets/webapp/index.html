@@ -12,53 +12,59 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Sessions">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<meta name="theme-color" content="#f1f2f5" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0f0f0f" media="(prefers-color-scheme: dark)">
-<link rel="preload" href="/app/onest-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="/app/onest-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
+<meta name="theme-color" content="#F5F6FA" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0B0F17" media="(prefers-color-scheme: dark)">
+<link rel="preload" href="/app/ZidosSans-Regular.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/app/ZidosSans-Medium.woff2" as="font" type="font/woff2" crossorigin>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
+@font-face{font-family:"Zidos Sans";font-style:normal;font-weight:400;font-display:swap;src:url(ZidosSans-Regular.woff2) format("woff2")}
+@font-face{font-family:"Zidos Sans";font-style:normal;font-weight:500;font-display:swap;src:url(ZidosSans-Medium.woff2) format("woff2")}
+@font-face{font-family:"Zidos Sans";font-style:normal;font-weight:600 700;font-display:swap;src:url(ZidosSans-SemiBold.woff2) format("woff2")}
 @font-face{font-family:"Onest";font-style:normal;font-weight:100 900;font-display:swap;src:url(onest-cyrillic.woff2) format("woff2");unicode-range:U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116}
 @font-face{font-family:"Onest";font-style:normal;font-weight:100 900;font-display:swap;src:url(onest-latin.woff2) format("woff2");unicode-range:U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD}
-/* Смысл токенов:
-   --canvas   фон экрана (вторичный фон темы Telegram)
-   --panel    карточки и блоки (основной фон темы)
-   --ink      основной текст; --muted подписи и причины
-   --action   единственный цвет действия: главная кнопка, выбранный фильтр, отмеченный вариант
+/* Смысл токенов (Zidos p3 + Zidos Sans r4):
+   --canvas   фон экрана (#F5F6FA светлая / #0B0F17 тёмная)
+   --panel    карточки и блоки (#FFFFFF светлая / #131824 тёмная)
+   --ink      основной текст (#0F1222 / #EEF1F8); --muted подписи и причины (≥4.5:1 на всех поверхностях)
+   --action   единственный цвет действия (#0F1222 ink на светлой / #C5F01E лайм с #0F1222 текстом ≥10:1 на тёмной)
    --danger   только «Остановить» и ошибки
    Состояние сессии передаёт значок и тег, а не цвет фона или полоска. Разделение — тон и отступ, без линий. */
 :root{
-  --canvas:var(--tg-theme-secondary-bg-color,#eceff5);
+  --zf:"Zidos Sans","Onest",-apple-system,BlinkMacSystemFont,"SF Pro Text",Roboto,"Segoe UI",system-ui,sans-serif;
+  --canvas:var(--tg-theme-secondary-bg-color,#f5f6fa);
   --panel:var(--tg-theme-section-bg-color,var(--tg-theme-bg-color,#ffffff));
   --ink:var(--tg-theme-text-color,#0f1222);
-  --muted:color-mix(in srgb,var(--tg-theme-hint-color,#5e6478) 75%,var(--tg-theme-text-color,#5e6478));  /* hint Telegram (#8e8e93) на белом — 3.3:1; с четвертью текста — ≥4.5:1 */
-  --action:var(--tg-theme-button-color,#2f7de1);
+  --muted:color-mix(in srgb,var(--tg-theme-hint-color,#565e73) 78%,var(--tg-theme-text-color,#565e73));  /* ≥5.4:1 на --panel, --canvas и --soft */
+  --action:var(--tg-theme-button-color,#0f1222);
   --action-ink:var(--tg-theme-button-text-color,#ffffff);
-  --link:var(--tg-theme-link-color,#2f7de1);
-  --danger:var(--tg-theme-destructive-text-color,#d6453d);
-  --soft:color-mix(in srgb,var(--ink) 7%,var(--panel));
-  --font:"Onest",-apple-system,BlinkMacSystemFont,"SF Pro Text",Roboto,"Segoe UI",system-ui,sans-serif;
-  --r:16px;
+  --link:var(--tg-theme-link-color,#1f5ce0);
+  --danger:var(--tg-theme-destructive-text-color,#d63c34);
+  --soft:color-mix(in srgb,var(--ink) 6.5%,var(--panel));
+  --font:var(--zf);
+  --r:20px;
   --gut:16px;  /* one screen edge for every block: titles, tiles, cards, feed, composer, sheet */
   --perm-danger:#d70015;
-  --st-wait-ink:#c9852a;  /* подпись ожидания */
-  --fab-shadow:0 8px 24px rgba(0,0,0,.18);
-  --veil:rgba(0,0,0,.38);--veil-solid:#000;--on-veil:rgba(255,255,255,.18);
+  --st-wait-ink:#b87414;  /* подпись ожидания */
+  --fab-shadow:0 8px 24px rgba(15,18,34,.16);
+  --veil:rgba(11,15,23,.40);--veil-solid:#0b0f17;--on-veil:rgba(255,255,255,.18);
   --press:color-mix(in srgb,var(--ink) 20%,transparent);  /* отклик нажатия: заливка тоном, как у .card */
   --shadow:none;
-  --glass-bar:color-mix(in srgb,var(--canvas) 72%,transparent);  /* шапки списка и сессии: ~72 % тона окна (вкус владельца; выбор «стекло» 05.11) */
-  --glass-bar-dense:color-mix(in srgb,var(--canvas) 90%,transparent);  /* шапка над живой лентой: текст лент не просвечивает, читаемость держит заливка, не blur */
+  --glass-bar:color-mix(in srgb,var(--canvas) 72%,transparent);  /* ~72 % тона окна */
+  --glass-bar-dense:color-mix(in srgb,var(--canvas) 90%,transparent);  /* шапка 90 % по выбору владельца 05.11 */
   --glass-cap:color-mix(in srgb,var(--panel) 88%,transparent);
   --glass-fx:blur(20px) saturate(1.2);
-  --grain-a:#2f7de1;  /* первое световое поле зерна: синий действия Telegram, в обеих темах */
-  --grain-b:#d2fb4a;  /* второе световое поле зерна пустой панели: лайм бренда */
+  --grain-a:#1f5ce0;
+  --grain-b:#c5f01e;
 }
+.cut-o{font-feature-settings:"ss03"}
 @media (prefers-color-scheme: dark){
-  :root:not(.in-tg){--canvas:#0d0f16;--panel:#1a1d27;--ink:#eef0f7;--muted:#a2a8ba;--shadow:none;--action:#d2fb4a;--action-ink:#111214;--link:#b9e83a;--danger:#ff6b61;--perm-danger:#ff6b61;color-scheme:dark}
+  :root:not(.in-tg){--canvas:#0b0f17;--panel:#131824;--ink:#eef1f8;--muted:#9aa3b8;--shadow:none;--action:#c5f01e;--action-ink:#0f1222;--link:#c5f01e;--danger:#ff6b61;--perm-danger:#ff6b61;--st-wait-ink:#f0b44c;color-scheme:dark}
 }
-:root:not(.in-tg){--action:#111214;--action-ink:#ffffff;--link:#2f6fd6}
-@media (prefers-color-scheme: dark){ :root:not(.in-tg){--action:#d2fb4a;--action-ink:#111214;--link:#c4ef55} }
-:root.in-tg{--action:#d2fb4a;--action-ink:#111214;--link:var(--ink)}  /* surfaces stay Telegram's; the Zidos brand is the lime action and Onest */
+:root:not(.in-tg){--action:#0f1222;--action-ink:#ffffff;--link:#1f5ce0}
+@media (prefers-color-scheme: dark){ :root:not(.in-tg){--action:#c5f01e;--action-ink:#0f1222;--link:#c5f01e} }
+:root.in-tg{--action:#0f1222;--action-ink:#ffffff;--link:var(--ink)}
+:root.in-tg.tg-dark{--action:#c5f01e;--action-ink:#0f1222;--link:var(--ink)}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 .sa-top{padding-top:env(safe-area-inset-top,0px)}
 .back{display:inline-flex;align-items:center;gap:2px;color:var(--ink);border-radius:22px;font-size:17px;letter-spacing:-.2px;min-height:44px;padding:0 6px 0 2px;flex:none}
@@ -142,7 +148,7 @@ html[data-view="session"] .fab,html[data-view="sub"] .fab{display:none}
 /* залитые кнопки: тон нажатия цветом их же текста — --press (ink) на заливке ink/lime не виден (Fable Н1) */
 .iconbtn.plus:active,.btn.pri:active,.send:active{box-shadow:inset 0 0 0 999px color-mix(in srgb,var(--action-ink) 22%,transparent)}
 .fab:active{box-shadow:inset 0 0 0 999px color-mix(in srgb,var(--action-ink) 22%,transparent),var(--fab-shadow)}
-#session-screen .send:active{box-shadow:inset 0 0 0 999px color-mix(in srgb,var(--lab-lime-ink) 22%,transparent)}
+#session-screen .send:active{box-shadow:inset 0 0 0 999px color-mix(in srgb,var(--action-ink) 22%,transparent)}
 .card:active{background:color-mix(in srgb,var(--panel) 74%,var(--ink))}  /* press tone ΔL* ≥15 in both themes (owner 27.10: 8–10 % is too little) */
 .cw.act .card{transition:none}  /* transform ведут палец и пружина — CSS-переход их не догоняет */
 .lb{transition:none}
@@ -163,7 +169,7 @@ html:has(.lab-ask-root[data-state="pill"]) #s-tobot{margin-bottom:62px}  /* пи
 .snext{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;margin-bottom:6px;padding:0 4px 0 16px;border-radius:22px;background:var(--glass-cap);-webkit-backdrop-filter:var(--glass-fx);backdrop-filter:var(--glass-fx);box-shadow:var(--shadow);font-size:14px;color:var(--muted)}
 .snext button{flex:none;min-height:44px;padding:0 14px;border-radius:22px;color:var(--ink);font:inherit;font-weight:600}
 .skeys{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin-bottom:6px}
-.skeys button{min-width:0;min-height:44px;padding:0 4px;border-radius:22px;background:var(--glass-cap);-webkit-backdrop-filter:var(--glass-fx);backdrop-filter:var(--glass-fx);box-shadow:var(--shadow);color:var(--ink);font:inherit;font-size:15px;font-weight:500}
+.skeys button{min-width:0;min-height:44px;padding:0 4px;border-radius:999px;background:var(--glass-cap);-webkit-backdrop-filter:var(--glass-fx);backdrop-filter:var(--glass-fx);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 8%,transparent);color:var(--ink);font:inherit;font-size:14.5px;font-weight:500;font-variant-numeric:tabular-nums}
 /* поле: две строки и больше — кнопки уходят в нижний ряд, текст на всю ширину (вкус владельца 11.11) */
 #session-screen .compose.ml{flex-wrap:wrap}
 #session-screen .compose.ml textarea{order:-1;flex:1 1 100%}
@@ -184,7 +190,7 @@ html:has(.lab-ask-root[data-state="pill"]) #s-tobot{margin-bottom:62px}  /* пи
 @media (prefers-reduced-motion:reduce){.att{animation:attFade .15s both}@keyframes attFade{from{opacity:0}to{opacity:1}}}
 #session-screen .compose textarea,#session-screen .compose textarea:focus{background:transparent;padding:11px 8px}
 #session-screen .clip,#session-screen .slash{background:transparent;color:var(--muted)}
-#session-screen .send{background:var(--lab-lime);color:var(--lab-lime-ink)}#session-screen .send:disabled{background:var(--soft);color:var(--muted)}
+#session-screen .send{background:var(--action);color:var(--action-ink)}#session-screen .send:disabled{background:var(--soft);color:var(--muted)}
 /* шапка списка */
 .top{background:var(--canvas);padding:8px 0 0}
 .chipbar{position:sticky;top:0;z-index:5;background:var(--canvas);margin:0 -12px;padding:10px 0 8px;padding-top:calc(env(safe-area-inset-top,0px) + 10px)}
@@ -195,8 +201,8 @@ html:has(.lab-ask-root[data-state="pill"]) #s-tobot{margin-bottom:62px}  /* пи
 .qrow{margin-top:8px}
 .iconbtn svg{display:block}
 .iconbtn.plus{background:var(--action);color:var(--action-ink)}
-.lsec{font-size:15px;font-weight:600;color:var(--ink);letter-spacing:-.1px;margin:16px 0 4px}
-.lsec.pri{font-size:20px;font-weight:600;letter-spacing:-.3px}  /* главное выше сгиба: «ждёт вас» крупнее; «в работе» тише, без новых цветов */
+.lsec{font-size:15px;font-weight:500;color:var(--ink);letter-spacing:-.02em;margin:16px 0 4px;font-variant-numeric:tabular-nums}
+.lsec.pri{font-size:19px;font-weight:500;letter-spacing:-.028em}  /* главное выше сгиба: «ждёт вас» крупнее; «в работе» тише, без новых цветов */
 .lsec.sub{font-size:14px;font-weight:500;color:var(--muted)}
 .lsec:first-child,.list-off:first-child + .lsec{margin-top:0}  /* строка «Нет связи» — первый ребёнок, но вне потока: у секции не появляется верхний отступ 16 px */
 .dot{width:9px;height:9px;border-radius:50%;margin-top:6px;background:var(--muted)}
@@ -207,8 +213,8 @@ html:has(.lab-ask-root[data-state="pill"]) #s-tobot{margin-bottom:62px}  /* пи
 .card.perm .nm{font-weight:650}
 .sw{font-size:12.5px;font-weight:600;color:var(--muted)}
 .sw.wait{color:var(--st-wait-ink)}.sw.fail{color:var(--danger)}
-.top h1{font-size:34px;font-weight:600;letter-spacing:-1px;margin:0;transition:opacity 160ms var(--m-fade,ease)}
-.lbar{position:fixed;left:0;right:0;top:0;z-index:7;height:calc(env(safe-area-inset-top,0px) + 48px);padding-top:env(safe-area-inset-top,0px);display:grid;place-items:center;font-size:17px;font-weight:600;color:var(--ink);opacity:0;pointer-events:none;background:var(--glass-bar-dense);-webkit-backdrop-filter:var(--glass-fx);backdrop-filter:var(--glass-fx);transition:opacity 180ms var(--m-fade,ease)}
+.top h1{font-size:34px;font-weight:500;line-height:1.05;letter-spacing:-.045em;margin:0;transition:opacity 160ms var(--m-fade,ease)}
+.lbar{position:fixed;left:0;right:0;top:0;z-index:7;height:calc(env(safe-area-inset-top,0px) + 48px);padding-top:env(safe-area-inset-top,0px);display:grid;place-items:center;font-size:17px;font-weight:500;letter-spacing:-.02em;color:var(--ink);opacity:0;pointer-events:none;background:var(--glass-bar-dense);-webkit-backdrop-filter:var(--glass-fx);backdrop-filter:var(--glass-fx);transition:opacity 180ms var(--m-fade,ease)}
 #lb-new{position:absolute;right:12px;top:calc(env(safe-area-inset-top,0px) + 6px);min-width:36px;min-height:36px;pointer-events:auto}#lb-new svg{width:20px;height:20px}#lb-new::after{content:"";position:absolute;inset:-4px}html:not(.list-scrolled) #lb-new,html.locked #lb-new{visibility:hidden}
 html.list-scrolled .lbar{opacity:1}html.list-scrolled .top h1{opacity:0}html.locked .lbar{opacity:0}
 @media (prefers-reduced-motion:reduce){.lbar,.top h1{transition:none}}
@@ -257,13 +263,13 @@ html.list-scrolled .lbar{opacity:1}html.list-scrolled .top h1{opacity:0}html.loc
 .chip[aria-pressed="true"]{background:var(--action);color:var(--action-ink)}
 .chip .n{opacity:.65;margin-left:4px;font-variant-numeric:tabular-nums}
 /* карточки */
-.list{display:grid;gap:8px;padding:24px 0 96px;position:relative}  /* 24 from the quota tiles to the first label or card, on every tab */
+.list{display:grid;gap:8px;padding:24px 0 116px;position:relative}  /* 24 from the quota tiles to the first label or card, on every tab; generous scroll clearance above bottom capsule */
 /* полка «ждут вас»: карточки вбок над списком; карточка — настоящая .card[data-id], раскрытие растёт из неё */
-.card{display:grid;grid-template-columns:32px minmax(0,1fr) auto;gap:2px 12px;align-items:center;background:var(--panel);border-radius:var(--r);box-shadow:var(--shadow);padding:9px 16px;text-align:left;width:100%}
+.card{display:grid;grid-template-columns:32px minmax(0,1fr) auto;gap:3px 12px;align-items:center;background:var(--panel);border-radius:var(--r);box-shadow:var(--shadow);padding:11px 16px;text-align:left;width:100%}
 .st{font-size:15px;line-height:1.35}
-.nm{font-weight:500;font-size:16px;line-height:1.3;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
+.nm{font-weight:500;font-size:16px;line-height:1.28;letter-spacing:-.015em;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
 .tm{font-size:13px;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
-.ds{grid-column:2/4;color:var(--muted);font-size:14px;line-height:1.35;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.ds{grid-column:2/4;color:var(--muted);font-size:14px;line-height:1.38;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
 .card.lines .ds{-webkit-line-clamp:2}  /* вопрос до двух строк, имя всегда в одну */
 .tags{grid-column:2/4;display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
 .tag{font-size:12.5px;padding:2px 8px;border-radius:8px;background:var(--soft);color:var(--muted)}
@@ -288,7 +294,7 @@ html.list-scrolled .lbar{opacity:1}html.list-scrolled .top h1{opacity:0}html.loc
 .cw .card{will-change:transform}
 /* экран сессии */
 .head{padding:16px 4px 8px}
-.head h2{font-size:24px;font-weight:600;letter-spacing:-.4px;margin:0;overflow-wrap:anywhere;text-wrap:balance}
+.head h2{font-size:26px;font-weight:500;letter-spacing:-.035em;margin:0;overflow-wrap:anywhere;text-wrap:balance}
 .state{color:var(--muted);font-size:14.5px;margin-top:4px}
 .chain{display:block;margin-top:6px;font-size:14px;color:var(--muted);text-align:left;padding:6px 0;min-height:32px}
 .chain::after{content:"\00a0›";color:var(--link)}  /* неразрывный пробел: «›» переносится вместе с последним словом, не один на строке (владелец 21.10) */
@@ -350,7 +356,7 @@ html.list-scrolled .lbar{opacity:1}html.list-scrolled .top h1{opacity:0}html.loc
 .file .fa{display:flex;gap:6px;flex-wrap:wrap}
 .file .fa button{font-size:13px;font-weight:500;color:var(--link);padding:2px 0;min-height:28px}
 .clip{flex:none;width:44px;height:44px;color:var(--ink);border-radius:50%;background:var(--panel);font-size:18px;display:grid;place-items:center}.qlab{align-self:flex-end;font-size:12px;color:var(--muted);margin-top:-2px}
-.sheet{position:fixed;inset:auto 0 0 0;width:100%;max-width:720px;margin:0 auto;z-index:30;will-change:transform;background:var(--panel);border-radius:20px 20px 0 0;padding:14px 14px calc(env(safe-area-inset-bottom,0px) + 14px);max-height:92dvh;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 -12px 40px rgba(0,0,0,.25)}
+.sheet{position:fixed;inset:auto 0 0 0;width:100%;max-width:720px;margin:0 auto;z-index:30;will-change:transform;background:var(--panel);border-radius:28px 28px 0 0;padding:14px 14px calc(env(safe-area-inset-bottom,0px) + 14px);max-height:92dvh;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 -12px 40px rgba(0,0,0,.22)}
 /* шапка листа (ручка, ✕) стоит, прокручивается тело: содержимое не режется скруглённым верхом (владелец 08.11 20:27) */
 .sheet{padding-bottom:0}
 .sheet .sb{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;margin:0 -14px;padding:0 14px calc(env(safe-area-inset-bottom,0px) + 14px);scrollbar-width:none}
@@ -494,9 +500,9 @@ textarea.field{min-height:120px;resize:vertical}
 /* — разбор №3 — */
 .navbar::after{content:"";position:absolute;left:0;right:0;top:100%;height:12px;background:linear-gradient(var(--canvas),transparent);pointer-events:none}
 .cmdi .btn{background:var(--panel);color:var(--link)}
-:root{--r:18px}
+:root{--r:20px}
 .compose textarea{border-radius:22px}
-.btn,.opt,.arow,.alist,.toast,.task,.file{border-radius:12px}
+.btn,.opt,.arow,.alist,.toast,.task,.file{border-radius:14px}
 .tsep{align-self:center;font-size:12px;color:var(--muted);padding:8px 0 2px;font-variant-numeric:tabular-nums}
 .aval{float:right;color:var(--muted);font-size:15px}
 
@@ -1634,7 +1640,6 @@ function renderList(){
   const nWait = S.filter(s => s.group === "wait" || s.perm).length;
   const card = s => {
     const tags = [];
-    if (s.current && S.some(o => o.into && o.into.id === s.id)) tags.push(`<span class="tag cur">${t("curVer")}</span>`);
     if (s.group === "old" && s.into) tags.push(`<span class="tag">${esc(t("contIn", {name: String(s.into.name).replace(/^🗂\s*/, "")}))}</span>`);
     if (s.group === "archived") tags.push(`<span class="tag">${t("stArchived")}</span>`);
     if (s.watched) tags.push(`<span class="tag">${t("watchedTag")}</span>`);
