@@ -2744,12 +2744,10 @@ def card_markup(sid, current=False, watched=False, topic=False, old=False, archi
         if not topic:
             rows.append([{"text": btn("list"), "callback_data": "lst"}])
         return {"inline_keyboard": rows}
-    if is_herdr(sid):  # no history, stop, rename or handoff chain: only follow, screen, topic, archive
+    if is_herdr(sid):  # native agents: follow, screen, and topic only
         rows.append([{"text": _t("🔕 Mute") if watched else _t("🔔 Follow"), "callback_data": "watch:" + sid},
                      {"text": _t("📺 Screen"), "callback_data": "scr:" + sid}]
                     + ([{"text": _t("🗑 Topic"), "callback_data": "tpc:" + sid}] if topic else []))
-        rows.append([{"text": _t("↩ Unarchive"), "callback_data": "uar:" + sid} if archived
-                     else {"text": _t("🗂 Archive"), "callback_data": "arc:" + sid}])
         if not topic:
             rows.append([{"text": btn("list"), "callback_data": "lst"}])
         return {"inline_keyboard": rows}
@@ -3250,6 +3248,24 @@ class HerdrError(Exception):
         self.code, self.message = code, message
 
 
+HERDR_READ_ONLY = "This Herdr server supports read-only access; guarded replies are unavailable."
+
+
+def herdr_binding(agent):
+    fields = [agent.get(k) for k in ("pane_id", "terminal_id", "agent", "agent_session")]
+    return hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()
+
+
+def herdr_native_session_id(agent):
+    ref = agent.get("agent_session")
+    if not isinstance(ref, dict):
+        return None
+    value = str(ref.get("value") or "")
+    return value.lower() if ref.get("kind") == "id" and ref.get("agent") == agent.get("agent") and re.fullmatch(
+        r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", value) else None
+
+
+
 def herdr_socket_path(home, session=None, explicit=None):
     if explicit:
         return os.path.expanduser(explicit)
@@ -3264,6 +3280,14 @@ class HerdrClient:
         self.path, self.mode = path, mode
         self._seq = 0
         self._lock = threading.Lock()
+
+    def binding(self, agent):
+        try:
+            st = os.stat(self.path)
+            scope = [self.path, st.st_dev, st.st_ino]
+        except OSError:
+            scope = [self.path]
+        return sha256_hex(json.dumps([scope, herdr_binding(agent)]))
 
     def enabled(self):
         return self.mode != "off" and bool(self.path) and os.path.exists(self.path)
@@ -3316,6 +3340,8 @@ class HerdrClient:
         finally:
             s.close()
         d = self._parse(line)
+        if d.get("id") != rid:
+            raise HerdrError("bad_reply", "response id mismatch")
         err = d.get("error")
         if isinstance(err, dict):
             raise HerdrError(str(err.get("code") or "error"), str(err.get("message") or ""))
@@ -3375,6 +3401,17 @@ class HerdrClient:
         r = self.call("pane.read", p)
         rd = r.get("read") if isinstance(r.get("read"), dict) else r
         return str(rd.get("text") or "")
+
+    def bound_agent(self, pane_id, binding):
+        agents = self.agents()
+        matches = [a for a in agents if a["pane_id"] == pane_id]
+        if not binding or len(matches) != 1 or self.binding(matches[0]) != binding:
+            raise HerdrError("binding", "Session binding changed; refresh the session.")
+        agent = matches[0]
+        terminal = agent.get("terminal_id")
+        if terminal and sum(a.get("terminal_id") == terminal for a in agents) != 1:
+            raise HerdrError("binding", "Ambiguous agent terminal.")
+        return agent
 
     def panes(self):
         return [p for p in self.call("pane.list").get("panes", []) if isinstance(p, dict) and p.get("pane_id")]
@@ -3848,16 +3885,8 @@ class Tmux:
             return True, ""
 
     def herdr_send(self, sid, text):
-        """Text + Enter into a herdr pane (no field clearing: herdr agents have no verified input line)."""
-        if self.herdr is None:
-            return False, _t("herdr is not responding.")
-        with self.lock(sid):
-            try:
-                self.herdr.call("pane.send_text", {"pane_id": herdr_pane(sid), "text": " ".join(text.split("\n"))})
-                self.herdr.call("pane.send_keys", {"pane_id": herdr_pane(sid), "keys": ["enter"]})
-            except HerdrError as e:
-                return False, herdr_err_text(e)
-        return True, ""
+        """Stock Herdr cannot atomically bind submission to a native conversation."""
+        return False, HERDR_READ_ONLY
 
     def sdk_send(self, sid, text):
         """The text as the next message of an SDK session (busy / closed come back as readable errors)."""
@@ -3875,14 +3904,7 @@ class Tmux:
         if is_sdk(sid):
             return False, _t("Not available for SDK sessions")
         if is_herdr(sid):
-            hk = HERDR_KEYS.get(key)
-            if self.herdr is None or hk is None:
-                return False, _t("The key was not pressed.")
-            try:
-                self.herdr.call("pane.send_keys", {"pane_id": herdr_pane(sid), "keys": [hk]})
-            except HerdrError as e:
-                return False, herdr_err_text(e)
-            return True, ""
+            return False, _t("Not available for herdr agents")
         ok, err = self.ensure(sid)
         if not ok:
             return False, err
@@ -6350,6 +6372,8 @@ class Bot:
         return "applied"
 
     def apply_name(self, sid, name, manual=False):
+        if is_herdr(sid):
+            return "unsupported"
         name = clean_name(name)
         if not name:
             return "empty"
@@ -7120,11 +7144,12 @@ class Bot:
             sid = herdr_sid(pane)
             if not HERDR_ID_RE.match(sid):
                 continue
+            binding = h.binding(a)
             kind = str(a.get("agent") or a.get("display_agent") or "agent")
             cwd = str(a.get("cwd") or a.get("foreground_cwd") or "")
             name = str(a.get("name") or "").strip() or "%s: %s" % (
                 kind.capitalize(), os.path.basename(cwd.rstrip("/")) or cwd or pane)
-            rev = a.get("revision")
+            rev = (a.get("revision"), binding)
             seen = self._hd_seen.get(sid)
             if seen is None:
                 seen = (rev, now, now)
@@ -7134,28 +7159,37 @@ class Bot:
             cached = self._hd_cache.get(sid)
             if cached is None or (cached[0] != rev and now - cached[1] >= HERDR_DETAIL_EVERY):
                 try:
+                    h.bound_agent(pane, binding)
                     lines = [l.strip() for l in strip_ansi(h.read(pane, "recent", 20)).splitlines() if l.strip()]
+                    h.bound_agent(pane, binding)
                     cached = (rev, now, short(lines[-1], 120) if lines else "")
                 except HerdrError as e:
                     self.herdr_quiet(e)
-                    cached = cached or (rev, now, "")
+                    cached = (rev, now, "") if e.code == "binding" else (cached or (rev, now, ""))
                 self._hd_cache[sid] = cached
             res.append({
                 "id": sid, "name": name, "cwd": cwd,
                 "state": HERDR_STATES.get(a.get("agent_status"), "working"),
-                "detail": cached[2], "result": None, "sessionId": "", "link": "",
+                "detail": cached[2], "result": None, "sessionId": herdr_native_session_id(a) or "", "link": "",
                 "updated": seen[2], "created": seen[1], "pid": None, "busy": None,
                 "name_source": "herdr", "task": "", "kind": kind, "source": "herdr",
-                "pane": pane, "workspace": a.get("workspace_id") or ""})
+                "pane": pane, "workspace": a.get("workspace_id") or "",
+                "provider": a.get("agent") or "unknown", "binding": binding,
+                "native_session_id": herdr_native_session_id(a),
+                "capabilities": {"screen": True, "reply": False,
+                                 "upload": False, "archive": False, "stop": False, "permissions": False}})
         return res
 
-    def herdr_screen(self, sid, lines=None):
+    def herdr_screen(self, sid, lines=None, binding=None):
         """-> (ok, text or error) of the visible screen of a herdr pane."""
         h = self.herdr
-        if h is None:
+        if h is None or not h.enabled():
             return False, _t("herdr is not responding.")
+        expected = binding or (self.known.get(sid) or {}).get("binding")
         try:
+            h.bound_agent(herdr_pane(sid), expected)
             text = h.read(herdr_pane(sid), "visible", lines)
+            h.bound_agent(herdr_pane(sid), expected)
         except HerdrError as e:
             return False, herdr_err_text(e)
         return True, text
@@ -7260,6 +7294,8 @@ class Bot:
 
     def stop_session(self, sid, timeout=30):
         """Stops a session of any kind. -> True when it was stopped."""
+        if is_herdr(sid):
+            return False
         if is_sdk(sid):
             return self.sdk_stop(sid)
         rc, _ = self.run([self.cfg.claude_bin, "stop", sid], timeout=timeout)
@@ -8664,6 +8700,8 @@ class Bot:
 
     def archive_session(self, sid, stop=True):
         """-> (ok, stopped, error). A bot-side mark; the conversation stays on disk."""
+        if is_herdr(sid):
+            return False, False, _t("Not available for herdr agents")
         stopped = False
         if stop and is_sdk(sid):
             if self.is_live(sid):
@@ -8685,6 +8723,8 @@ class Bot:
 
     def unarchive_session(self, sid):
         """Back to the active list: drops the archive mark; a superseded («old») session is marked current."""
+        if is_herdr(sid):
+            return
         self.store.data.get("archived", {}).pop(sid, None)
         if self.is_old(sid):
             self.store.data.setdefault("chain_manual", {})[sid] = "current"
@@ -8960,6 +9000,9 @@ class Bot:
 
     def fetch_file_message(self, chat, sid, att, caption, folder=None):
         """Download into ~/tg-inbox/<session folder> -> the text that tells the session about the file, or None (the owner is told why)."""
+        if is_herdr(sid):
+            self.say_temp(chat, _t("Not available for herdr agents"), sid=sid)
+            return None
         folder = folder or (self.inbox_folder(sid) if sid else None)
         too_big = _t("The file is larger than 20 MB — send it via the mini-app")
         try:
@@ -9468,6 +9511,8 @@ class Bot:
             self._poll_local.delivered = True
 
     def deliver(self, chat, sid, text, origin="chat"):
+        if is_herdr(sid):
+            return False, HERDR_READ_ONLY
         if origin == "webapp":
             # the owner will see the answer in the mini-app: no turn to forward, no status, no typing
             self.webapp_touch[sid] = self.clock()
@@ -10720,6 +10765,7 @@ class Bot:
                 "group": group, "state": state, "failed": state == "failed", "detail": detail,
                 "ago": ago_short(info["updated"], now), "updated": info["updated"],
                 "kind": info.get("kind") or "claude", "source": info.get("source") or "claude",
+                **({k: info.get(k) for k in ("provider", "binding", "capabilities", "native_session_id")} if is_herdr(sid) else {}),
                 "herdr": is_herdr(sid), "sdk": is_sdk(sid), "thread": self._th(uid, sid),
                 **({"auto": info.get("auto", [])[-20:]} if is_sdk(sid) else {}),
                 "perm": perm, "perm_title": self.perm_title(sid) if perm else "",
@@ -10957,7 +11003,9 @@ class Bot:
                      "background": rec["background"], "status": subagent_status(rec, self.clock()),
                      "started": rec["started"], "updated": rec["updated"], "history": hist}
 
-    def api_send(self, uid, sid, text, key=None):
+    def api_send(self, uid, sid, text, key=None, binding=None):
+        if is_herdr(sid):
+            return {"ok": False, "code": "unsupported", "error": HERDR_READ_ONLY}
         text = (text or "").strip()
         if not text:
             return {"ok": False, "error": _t("Empty message"), "code": "empty"}
@@ -11003,6 +11051,8 @@ class Bot:
 
     def api_upload(self, uid, sid, body):
         """A file from the mini-app: multipart (file, caption) -> ~/tg-inbox + deliver(origin=webapp)."""
+        if is_herdr(sid):
+            return 403, {"ok": False, "error": _t("Not available for herdr agents")}
         try:
             parsed = parse_multipart(body.get("content_type", ""), body.get("raw", b""))
         except Exception:
@@ -11460,16 +11510,18 @@ class Bot:
             return k.get("sdk_state") != "stopped"
         return bool(k.get("pid")) or k.get("source") == "herdr"
 
-    def api_screen(self, sid):
+    def api_screen(self, sid, binding=None):
         if is_sdk(sid):
             return {"menu": False, "screen": None, "stopped": not self.is_live(sid)}
         if not self.is_live(sid):
             return {"menu": False, "screen": None, "stopped": True}
         if is_herdr(sid):
-            ok, text = self.herdr_screen(sid)
+            if not isinstance(binding, str) or not binding:
+                return {"menu": False, "screen": None, "error": "A session binding is required."}
+            ok, text = self.herdr_screen(sid, binding=binding)
             if not ok:
                 return {"menu": False, "screen": None, "error": text}
-            return {"menu": False, "screen": trim_screen(text, 30, 6000)}
+            return {"menu": False, "screen": trim_screen(text, 30, 6000), "binding": binding}
         with self.tmux.lock(sid):
             rc, _ = self.tmux.run(["tmux", "has-session", "-t", "=" + self.tmux.name(sid)])
             if rc != 0:  # no window yet — open one (waits for the input line); this is acceptable for a live session
@@ -12298,13 +12350,15 @@ class Bot:
                 if method != "GET":
                     return 405, {"error": "method"}
                 with self.api_lock:
-                    return 200, self.api_screen(sid)
+                    return 200, self.api_screen(sid, (body or {}).get("binding"))
             if method != "POST":
                 return 405, {"error": "method"}
+            if is_herdr(sid) and action not in ("send", "watch"):
+                return 403, {"ok": False, "error": _t("Not available for herdr agents")}
             if action == "perm":  # waits for the screen / the runner: only tmux.lock(sid), not the global lock
                 return self.api_perm(uid, sid, body)
             if action == "send":  # the paste waits for the screen (1–2 s): only tmux.lock(sid), like /perm
-                return 200, self.api_send(uid, sid, body.get("text"), body.get("key"))
+                return 200, self.api_send(uid, sid, body.get("text"), body.get("key"), body.get("binding"))
             with self.api_lock:
                 if action == "upload":
                     return self.api_upload(uid, sid, body)
@@ -13275,6 +13329,8 @@ class WebServer:
                     return self._json(code, obj)
                 if method == "GET" and path.startswith("/api/session/") and path.endswith("/history"):
                     body = {"before": (urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("before") or [""])[0]}
+                if method == "GET" and path.startswith("/api/session/") and path.endswith("/screen"):
+                    body = {"binding": (urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("binding") or [None])[0]}
                 if method == "GET" and path == "/api/dirs":
                     qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
                     q = (qs.get("q") or [None])[0]

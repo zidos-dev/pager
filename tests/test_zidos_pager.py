@@ -7058,7 +7058,7 @@ class FakeHerdr:
     def agent(self):
         return {"agent": "codex", "agent_status": self.status, "pane_id": "w1:p2", "workspace_id": "w1",
                 "cwd": "/home/user/code/proj", "revision": 5, "terminal_id": "t1", "tab_id": "w1:t1",
-                "focused": False}
+                "focused": False, "interactive_ready": True, "launch_pending": False}
 
     def serve(self):
         while self.alive:
@@ -7081,6 +7081,8 @@ class FakeHerdr:
             m, p = req["method"], req.get("params") or {}
             if m == "agent.list":
                 res = {"type": "agent_list", "agents": [self.agent()]}
+            elif m in ("agent.get", "agent.prompt"):
+                res = {"type": "agent_prompted" if m == "agent.prompt" else "agent_info", "agent": self.agent()}
             elif m == "pane.list":
                 res = {"type": "pane_list", "panes": [{"pane_id": "w1:p2", "workspace_id": "w1"}]}
             elif m == "pane.read":
@@ -7167,22 +7169,99 @@ class HerdrTests(unittest.TestCase):
             cc.HerdrClient(fake.path).call("nope")
         self.assertEqual(cm.exception.code, "bad_method")
 
-    def test_send_text_sends_text_then_enter(self):
+    def test_native_uuid_requires_id_kind_and_matching_provider(self):
+        value = "12345678-1234-1234-1234-123456789ABC"
+        a = {"agent": "codex", "agent_session": {"agent": "codex", "kind": "id", "value": value}}
+        self.assertEqual(cc.herdr_native_session_id(a), value.lower())
+        a["agent_session"]["kind"] = "path"
+        self.assertIsNone(cc.herdr_native_session_id(a))
+        a["agent_session"].update(kind="id", agent="grok")
+        self.assertIsNone(cc.herdr_native_session_id(a))
+
+    def test_native_routes_deny_mutations_and_expose_screen(self):
         fake = FakeHerdr(self)
         e = herdr_env(self, fake)
-        ok, err = e.bot.injector("h-w1.p2", "hello")
-        self.assertEqual((ok, err), (True, ""))
-        self.assertEqual(fake.requests, [("pane.send_text", {"pane_id": "w1:p2", "text": "hello"}),
-                                         ("pane.send_keys", {"pane_id": "w1:p2", "keys": ["enter"]})])
-        fake.close()
-        ok, err = cc.Tmux("claude", lambda *a, **k: (1, "")).send_text("h-w1.p2", "x")
-        self.assertFalse(ok)  # no client at all -> a readable error, not a tmux call
+        e.bot.list_sessions(True)
+        for action in ("upload", "sendfile", "stop", "archive", "unarchive", "perm", "answer", "key", "command", "rename"):
+            code, result = e.bot.api_dispatch(1, "POST", "/api/session/h-w1.p2/" + action, {})
+            self.assertEqual(code, 403, action)
+            self.assertFalse(result["ok"])
+        code, result = e.bot.api_dispatch(1, "GET", "/api/session/h-w1.p2/screen", {"binding": e.bot.known["h-w1.p2"]["binding"]})
+        self.assertEqual(code, 200)
+        self.assertIn("Do you want", result["screen"])
+        self.assertFalse(e.bot.stop_session("h-w1.p2"))
+        self.assertFalse(e.bot.archive_session("h-w1.p2")[0])
+        self.assertFalse(e.bot.deliver(1, "h-w1.p2", "x")[0])
+        self.assertNotIn("agent.prompt", fake.methods())
+
+    def test_old_server_is_read_only_and_native_uuid_is_not_path(self):
+        fake = FakeHerdr(self)
+        original = fake.agent
+        def old():
+            a = original()
+            a.pop("interactive_ready", None)
+            a["agent_session"] = {"agent": "codex", "source": "test", "kind": "path", "value": "/private/log"}
+            return a
+        fake.agent = old
+        e = herdr_env(self, fake)
+        e.bot.list_sessions(True)
+        row = e.bot.api_row(1, "h-w1.p2", e.bot.clock())
+        self.assertFalse(row["capabilities"]["reply"])
+        self.assertIsNone(row["native_session_id"])
+        self.assertEqual(row["provider"], "codex")
+
+    def test_stock_protocol_has_no_reply_capability(self):
+        fake = FakeHerdr(self)
+        fake.status = "idle"
+        e = herdr_env(self, fake)
+        e.bot.list_sessions(True)
+        row = e.bot.known["h-w1.p2"]
+        self.assertFalse(row["capabilities"]["reply"])
+        self.assertFalse(e.bot.api_send(1, row["id"], "x", "readonly", row["binding"])["ok"])
+        self.assertNotIn("agent.prompt", fake.methods())
+        self.assertIn("Do you want", e.bot.api_screen(row["id"], row["binding"])["screen"])
+
+    def test_http_screen_requires_binding_and_echoes_exact_binding(self):
+        fake = FakeHerdr(self)
+        web = WebEnv(self)
+        bot = web.e.bot
+        bot.herdr = cc.HerdrClient(fake.path)
+        bot.known.update({row["id"]: row for row in bot.herdr_sessions()})
+        binding = bot.known["h-w1.p2"]["binding"]
+        path = "/api/session/h-w1.p2/screen"
+        self.assertEqual(web.req("GET", path + "?binding=" + binding, auth=False)[0], 401)
+        self.assertIsNone(web.req("GET", path)[1]["screen"])
+        self.assertIsNone(web.req("GET", path + "?binding=stale")[1]["screen"])
+        status, result, _ = web.req("GET", path + "?binding=" + binding)
+        self.assertEqual(status, 200)
+        self.assertEqual(result["binding"], binding)
+        self.assertIn("Do you want", result["screen"])
+
+    def test_bound_screen_rejects_missing_stale_and_mid_read_replacement(self):
+        fake = FakeHerdr(self)
+        e = herdr_env(self, fake)
+        e.bot.list_sessions(True)
+        binding = e.bot.known["h-w1.p2"]["binding"]
+        self.assertIsNone(e.bot.api_screen("h-w1.p2")["screen"])
+        self.assertIsNone(e.bot.api_screen("h-w1.p2", "stale")["screen"])
+        result = e.bot.api_screen("h-w1.p2", binding)
+        self.assertEqual(result["binding"], binding)
+        original = e.bot.herdr.read
+        def replace(*a, **kw):
+            text = original(*a, **kw)
+            fake.agent = lambda: {"pane_id": "w1:p2", "terminal_id": "replacement", "agent": "codex"}
+            return text
+        e.bot.herdr.read = replace
+        result = e.bot.api_screen("h-w1.p2", binding)
+        self.assertIsNone(result["screen"])
+        self.assertNotIn("binding", result)
 
     def test_screen_text_reads_visible(self):
         fake = FakeHerdr(self)
         e = herdr_env(self, fake)
+        e.bot.list_sessions(True)
         self.assertIn("Do you want to proceed?", e.bot.screen_text("h-w1.p2"))
-        self.assertEqual(fake.requests[-1][1]["source"], "visible")
+        self.assertEqual([p["source"] for m, p in fake.requests if m == "pane.read"][-1], "visible")
         fake.close()
         self.assertIn("herdr не отвечает", e.bot.screen_text("h-w1.p2"))
 
@@ -7193,11 +7272,10 @@ class HerdrTests(unittest.TestCase):
         for k in ("up", "esc", "ent", "2"):
             e.bot.press_key(1, "h-w1.p2", k, None)
         keys = [p["keys"][0] for m, p in fake.requests if m == "pane.send_keys"]
-        self.assertEqual(keys, ["up", "esc", "enter", "2"])
+        self.assertEqual(keys, [])
         code, res = e.bot.api_key("h-w1.p2", "down")
         self.assertEqual(code, 200)
-        self.assertTrue(res["ok"])
-        self.assertIn("Do you want", res["screen"])
+        self.assertFalse(res["ok"])
 
     def test_api_key_accepts_y_n_for_terminal_prompts(self):
         fake = FakeHerdr(self)
@@ -7205,8 +7283,8 @@ class HerdrTests(unittest.TestCase):
         e.bot.known["h-w1.p2"] = {"id": "h-w1.p2", "source": "herdr", "name": "x"}
         for k in ("y", "n"):
             code, res = e.bot.api_key("h-w1.p2", k)
-            self.assertEqual((code, res["ok"]), (200, True))
-        self.assertEqual([p["keys"][0] for m, p in fake.requests if m == "pane.send_keys"], ["y", "n"])
+            self.assertEqual((code, res["ok"]), (200, False))
+        self.assertEqual([p["keys"][0] for m, p in fake.requests if m == "pane.send_keys"], [])
         self.assertEqual(e.bot.api_key("h-w1.p2", "x")[0], 400)
 
     def test_card_and_notify_hide_unsupported_actions(self):
@@ -7233,7 +7311,7 @@ class HerdrTests(unittest.TestCase):
         code, one = e.bot.api_dispatch(1, "GET", "/api/session/h-w1.p2", None)
         self.assertEqual((code, one["source"]), (200, "herdr"))
         code, _ = e.bot.api_dispatch(1, "POST", "/api/session/h-w1.p2/command", {"text": "/model"})
-        self.assertEqual(code, 200)
+        self.assertEqual(code, 403)
 
     def test_blocked_after_working_notifies_once(self):
         fake = FakeHerdr(self)
