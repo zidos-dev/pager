@@ -3089,7 +3089,11 @@ class WebAuthStaticTests(unittest.TestCase):
         for bad in ("/app/../secret.txt", "/app/%2e%2e/secret.txt", "/app/..%2fsecret.txt",
                     "/app//etc/passwd", "/app/nope.js", "/app/sub/../../secret.txt"):
             self.assertEqual(w.req("GET", bad, auth=False)[0], 404, bad)
-        self.assertEqual(w.req("GET", "/", auth=False)[0], 404)
+        st, _, r = w.req("GET", "/", auth=False)
+        self.assertEqual((st, r.getheader("Location")), (302, "/app/"))
+        st, _, r = w.req("HEAD", "/", auth=False)
+        self.assertEqual((st, r.getheader("Location")), (302, "/app/"))
+        self.assertEqual(w.req("GET", "/nope", auth=False)[0], 404)
         self.assertEqual(w.req("POST", "/app/", {"x": 1}, auth=False)[0], 404)
         st, body, r = w.req("HEAD", "/app/index.html", auth=False)  # the mini-app's update check
         self.assertEqual((st, body), (200, b""))

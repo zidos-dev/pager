@@ -14064,6 +14064,15 @@ class WebServer:
                 if self._bad_framing(method):
                     return
                 path = urllib.parse.urlsplit(self.path).path
+                if method == "GET" and path == "/":
+                    qs = urllib.parse.urlsplit(self.path).query
+                    self.send_response(302)
+                    self.send_header("Location", "/app/" + ("?" + qs if qs else ""))
+                    self.send_header("Content-Length", "0")
+                    self.send_header("Cache-Control", "no-cache")
+                    self._common()
+                    self.end_headers()
+                    return
                 if method == "GET" and (path == "/app" or path.startswith("/app/")):
                     return self._static(path)
                 if method == "GET" and path == "/favicon.ico":  # browsers ask for it from the site root
@@ -14176,6 +14185,16 @@ class WebServer:
             def do_HEAD(self):  # the mini-app's update check; only static files answer HEAD
                 path = urllib.parse.urlsplit(self.path).path
                 if self._bad_framing("HEAD"):
+                    return
+                if path == "/":
+                    self._body_read = True
+                    qs = urllib.parse.urlsplit(self.path).query
+                    self.send_response(302)
+                    self.send_header("Location", "/app/" + ("?" + qs if qs else ""))
+                    self.send_header("Content-Length", "0")
+                    self.send_header("Cache-Control", "no-cache")
+                    self._common()
+                    self.end_headers()
                     return
                 if path == "/app" or path.startswith("/app/"):
                     self._body_read = True

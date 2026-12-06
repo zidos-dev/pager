@@ -928,17 +928,26 @@
 
   /* ---- построение ---- */
   function longLabel(k,raw){if(k!=="h5"&&k!=="d7")return raw;var ru=/[чд]/i.test(raw||"")||/ru/i.test(de.lang||"");return k==="h5"?(ru?"5 часов":"5 hours"):(ru?"7 дней":"7 days");}
+  function splitTile(k,raw,many){
+    var full=longLabel(k,raw);
+    if(k==="h5"||k==="d7")return many?["Claude",full]:[full,""];
+    var idx=full.indexOf(" · "),head=idx>=0?full.slice(0,idx):full,sub=idx>=0?full.slice(idx+3):"";
+    head=head.replace(/^AGY Claude\/GPT$/,"AGY 3p").replace(/^AGY Gemini$/,"AGY Gem");
+    return [head,sub];
+  }
   function ensureTile(k,raw){
     var t=tiles[k];if(t)return t;
     var root=document.getElementById("lab-q");
-    var tile=el("div","lqt"),lab=el("span","lql",longLabel(k,raw)),row=el("span","lqv"),num=el("span"),pc=el("span","lqp","%"),
+    var tile=el("div","lqt"),lab=el("span","lql",longLabel(k,raw)),sub=el("span","lqsub"),row=el("span","lqv"),num=el("span"),pc=el("span","lqp","%"),
         bd=el("span","lqb"),cap=el("span","lqc"),fill=el("i"),rs=el("span","lqr");
+    sub.hidden=true;
     row.appendChild(num);row.appendChild(pc);cap.appendChild(fill);cap.setAttribute("aria-hidden","true");
-    [lab,row,bd,cap,rs].forEach(function(x){tile.appendChild(x);});
+    [lab,sub,row,bd,cap,rs].forEach(function(x){tile.appendChild(x);});
     tile.setAttribute("role","img");
-    // порядок: 5 часов слева
-    if(k==="h5")root.insertBefore(tile,root.firstChild);else root.appendChild(tile);
-    t=tiles[k]={tile:tile,ctr:new Counter(num),fill:fill,bd:bd,rs:rs,hide:0,vis:false};
+    // порядок: 5 часов слева, сразу после шапки .lqhead
+    var hd=root.querySelector(".lqhead");
+    if(k==="h5")root.insertBefore(tile,hd?hd.nextSibling:root.firstChild);else root.appendChild(tile);
+    t=tiles[k]={tile:tile,lab:lab,sub:sub,ctr:new Counter(num),fill:fill,bd:bd,rs:rs,hide:0,vis:false};
     t.ctr.set(0,true);fill.style.width="0%";
     return t;
   }
@@ -946,6 +955,8 @@
     var q=document.getElementById("quota"),sq=document.getElementById("s-quota");
     if(!q||!sq)return false;
     var root=el("div","lq");root.id="lab-q";root.hidden=true;root.setAttribute("role","button");root.tabIndex=0;root.setAttribute("aria-label",/ru/i.test(de.lang||"")?"Квоты":"Quotas");q.parentNode.insertBefore(root,q.nextSibling);
+    var head=el("div","lqhead"),meta=el("span","lqmeta"),more=el("span","lqmore");
+    head.appendChild(meta);head.appendChild(more);root.appendChild(head);
     var l=el("div","squota lab-sq");l.id="lab-sq";l.hidden=true;sq.parentNode.insertBefore(l,sq.nextSibling);
     line={root:l,ctrs:{},xs:{}};
     root.appendChild(el("div","lqstale")).hidden=true;
@@ -963,8 +974,9 @@
         out[k]={v:v,raw:name,reset:sm?sm.textContent:""};
       });
       var last=q.lastElementChild;if(last&&last.tagName==="SPAN"&&last.style.gridColumn)stale=last.textContent;
+      var ce=q.querySelector("[data-cash]");var cash=ce?ce.getAttribute("data-cash"):"";
     }
-    return {vals:out,stale:stale,visible:!!(q&&!q.hidden&&Object.keys(out).length)};
+    return {vals:out,stale:stale,cash:cash||"",visible:!!(q&&!q.hidden&&Object.keys(out).length)};
   }
   function readLine(){
     var s=document.getElementById("s-quota"),out={},tail="";
@@ -980,8 +992,11 @@
   }
 
   /* ---- отрисовка ---- */
-  function showTile(k,info,over,instant){
+  function showTile(k,info,over,instant,many){
     var t=ensureTile(k,info.raw),v=over!=null?over:info.v,prev=t.ctr.val;
+    var sp=splitTile(k,info.raw,many);
+    if(t.lab)t.lab.textContent=sp[0];
+    if(t.sub){t.sub.textContent=sp[1];t.sub.hidden=!sp[1];}
     t.tile.setAttribute("aria-label",longLabel(k,info.raw)+": "+Math.round(v)+" %");
     t.rs.textContent=info.reset||"";t.rs.hidden=!info.reset;
     var lv=level(v);t.tile.classList.toggle("warn",lv==="warn");t.tile.classList.toggle("hot",lv==="hot");
@@ -1027,19 +1042,28 @@
     var r=readList(),root=document.getElementById("lab-q");if(!root)return;
     root.hidden=!r.visible;
     var first=!ranIn&&r.visible;
+    var n=Object.keys(r.vals).length,many=n>2||Object.keys(r.vals).some(function(x){return x.slice(0,2)==="p:";});
     Object.keys(r.vals).forEach(function(k){
       var info=r.vals[k];prod[k]=info.v;labelsOf[k]=info;
       var isNew=!tiles[k];
-      showTile(k,info,over&&over[k]!=null?over[k]:null,instantAll||false);
+      showTile(k,info,over&&over[k]!=null?over[k]:null,instantAll||false,many);
       if(isNew&&!first&&!ranIn){/* ждём первого показа */}
     });
     var qEl=document.getElementById("quota");
     var quiet=!!(qEl&&qEl.dataset.waiters==="1"&&r.visible);
     Object.keys(tiles).forEach(function(k){tiles[k].tile.hidden=!r.vals[k]||quiet;});
     Object.keys(r.vals).forEach(function(k){if(k.slice(0,2)==="p:")root.appendChild(tiles[k].tile);});  // вынесенные строки — после Claude, в порядке листа
-    var n=Object.keys(r.vals).length;root.classList.toggle("many",n>2);root.dataset.n=n;  // >2 плиток — плотная сетка, иначе квоты занимают пол-экрана телефона (09.11)
+    root.classList.toggle("many",n>2);root.dataset.n=n;  // >2 плиток — плотная сетка, иначе квоты занимают пол-экрана телефона (09.11)
     root.classList.toggle("quiet",quiet);
-    var st=root.querySelector(".lqstale");st.textContent=r.stale;st.hidden=!r.stale||quiet;
+    var ru=/ru/i.test(de.lang||""),cash=r.cash||"",hd=root.querySelector(".lqhead");
+    if(hd){
+      var meta=hd.querySelector(".lqmeta"),more=hd.querySelector(".lqmore");
+      var mtxt=r.stale?(r.stale+(cash?" · "+cash:"")):(ru?(cash?"Сводка квот MS-A2 · "+cash:"Сводка квот"):(cash?"Quota summary · "+cash:"Quota summary"));
+      if(meta&&meta.textContent!==mtxt)meta.textContent=mtxt;
+      var qlbl=ru?"Квоты":"Quotas";
+      if(more&&more.dataset.l!==qlbl){more.dataset.l=qlbl;more.innerHTML='<span>'+qlbl+'</span><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';}
+    }
+    var st=root.querySelector(".lqstale");st.textContent="";st.hidden=true;
     renderQuiet(root,r,quiet,!!instantAll);
     return r;
   }

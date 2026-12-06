@@ -273,18 +273,23 @@ html[data-lab-theme="dark"]{--perm-danger:#ff6b61}
 /* lab-quota.css — Квота: Б — перекатывающиеся цифры и тонкие капсулы. */
 .lq,.lab-sq{display:none}
 html #quota,html #s-quota{display:none!important}
-html .lq:not([hidden]){display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
+html .lq:not([hidden]){display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px;padding:10px 12px 12px;background:var(--panel);border-radius:var(--r)}
 html .lab-sq:not([hidden]){display:block}
-.lq{--lq-warn:#b06f0a;--lq-ok:#8ec21f;--lq-ok-t:#587f0b;--lq-track:color-mix(in srgb,var(--ink) 10%,var(--panel))}
+.lq{--lq-warn:#b06f0a;--lq-ok:#8ec21f;--lq-ok-t:#587f0b;--lq-track:color-mix(in srgb,var(--ink) 10%,var(--canvas))}
 html[data-lab-theme="dark"] .lq,html[data-lab-theme="dark"] .lab-sq{--lq-warn:#f0b44c;--lq-ok:#d2fb4a;--lq-ok-t:#d2fb4a}
 @media (prefers-color-scheme:dark){html:not([data-lab-theme="light"]) .lq,html:not([data-lab-theme="light"]) .lab-sq{--lq-warn:#f0b44c;--lq-ok:#d2fb4a;--lq-ok-t:#d2fb4a}}
 .lab-sq{--lq-warn:#b06f0a;--lq-ok:#8ec21f;--lq-ok-t:#587f0b}
-.lqt{position:relative;min-width:0;background:var(--panel);border-radius:var(--r);padding:13px 16px;display:flex;flex-direction:column;gap:2px}
+.lqhead{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 2px 2px;font-size:12px;line-height:1.3;color:var(--muted);min-width:0}
+.lqmeta{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
+.lqmore{flex:none;display:inline-flex;align-items:center;gap:3px;color:var(--ink);font-size:12px;font-weight:600;white-space:nowrap}
+.lqmore svg{display:block;flex:none}
+.lqt{position:relative;min-width:0;background:var(--canvas);border-radius:13px;padding:11px 16px;display:flex;flex-direction:column;gap:2px}
 #lab-q{cursor:pointer;-webkit-tap-highlight-color:transparent;border-radius:var(--r)}
 #lab-q:focus-visible{outline:2px solid var(--link);outline-offset:3px}
 .lqt{transition:background-color .15s ease-out}
-#lab-q:active .lqt{background:color-mix(in srgb,var(--panel) 80%,var(--ink))}  /* тон нажатия, как у .card (ΔL* ≥15): плитки открывают лист квот */
-.lql{font-size:13px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#lab-q:active .lqt{background:color-mix(in srgb,var(--canvas) 80%,var(--ink))}  /* тон нажатия, как у .card (ΔL* ≥15): плитки открывают лист квот */
+.lql{font-size:13px;font-weight:600;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lqsub{font-size:11px;line-height:1.2;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .lqv{display:flex;align-items:baseline;gap:2px;margin-top:1px}
 .lqt .lqn{font-size:32px;font-weight:600;letter-spacing:-1px;color:var(--ink)}
 .lqp{font-size:15px;font-weight:500;color:var(--muted);margin-left:1px}
@@ -302,15 +307,15 @@ html[data-lab-theme="dark"] .lq,html[data-lab-theme="dark"] .lab-sq{--lq-warn:#f
 /* плотная сетка при >2 плитках: срок сброса — в листе квот по тапу */
 html .lq.many:not([hidden]){grid-template-columns:repeat(3,minmax(0,1fr))}
 html .lq.many[data-n="4"]:not([hidden]){grid-template-columns:1fr 1fr}
-.lq.many .lqt{padding:10px 12px}
-.lq.many .lql{font-size:12px}
-.lq.many .lqt .lqn{font-size:24px;letter-spacing:-.5px}
+.lq.many .lqt{padding:10px 10px}
+.lq.many .lql{font-size:12px;font-weight:550}
+.lq.many .lqt .lqn{font-size:22px;letter-spacing:-.5px}
 .lq.many .lqp{font-size:13px}
 .lq.many .lqc{margin-top:6px}
 .lq.many .lqr,.lq.many .lqb{display:none}
 /* ждущие сессии: плитки сворачиваются в одну строку, тап открывает тот же лист */
-html .lq.quiet:not([hidden]){display:flex;align-items:center;min-height:44px;margin-top:12px;transition:background-color .15s ease-out}
-.lq.quiet .lqt,.lq.quiet .lqstale{display:none}
+html .lq.quiet:not([hidden]){display:flex;align-items:center;min-height:44px;margin-top:12px;padding:0;background:transparent;transition:background-color .15s ease-out}
+.lq.quiet .lqt,.lq.quiet .lqstale,.lq.quiet .lqhead{display:none}
 .lqline{font-size:13px;line-height:1.35;color:var(--muted);font-variant-numeric:tabular-nums}
 .lqline .lqx{color:var(--ink);font-weight:600}
 .lqline .lqi{white-space:nowrap}

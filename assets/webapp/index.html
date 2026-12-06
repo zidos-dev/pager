@@ -201,9 +201,22 @@ html:has(.lab-ask-root[data-state="pill"]) #s-tobot{margin-bottom:62px}  /* пи
 .lsec:first-child,.list-off:first-child + .lsec{margin-top:0}  /* строка «Нет связи» — первый ребёнок, но вне потока: у секции не появляется верхний отступ 16 px */
 .dot{width:9px;height:9px;border-radius:50%;margin-top:6px;background:var(--muted)}
 .dot.wait{background:#e8a33d}.dot.work{background:#3e8cf5}.dot.done{background:#34b26a}.dot.fail{background:var(--danger)}.dot.ask{background:#e8a33d;box-shadow:0 0 0 3px color-mix(in srgb,#e8a33d 25%,transparent)}
-.sc{grid-row:1/3;align-self:start;width:32px;height:32px;border-radius:50%;background:var(--soft);display:grid;place-items:center}
+.sc{grid-row:1/3;align-self:center;width:36px;height:36px;border-radius:50%;background:var(--soft);color:var(--muted);display:grid;place-items:center}
 .sc .dot{width:8px;height:8px;margin:0;box-shadow:none}
-.pi{width:18px;height:18px;margin-top:3px;color:#e8a33d;display:block}.sc .pi{width:16px;height:16px;margin:0}
+.sc .si{width:17px;height:17px;display:block}
+.sc.sc-wait,.sc.sc-ask{background:rgba(200,109,10,.12);color:#c86d0a}
+.sc.sc-done{background:rgba(21,128,79,.11);color:#15804f}
+.sc.sc-work{background:rgba(47,125,225,.12);color:#2f7de1}
+.sc.sc-lim,.sc.sc-fail{background:rgba(214,69,61,.11);color:var(--danger)}
+@media (prefers-color-scheme:dark){
+  :root:not(.in-tg) .sc.sc-wait,:root:not(.in-tg) .sc.sc-ask{background:rgba(245,165,60,.15);color:#f5a53c}
+  :root:not(.in-tg) .sc.sc-done{background:rgba(66,217,146,.14);color:#42d992}
+  :root:not(.in-tg) .sc.sc-work{background:rgba(88,155,250,.16);color:#6ca6ff}
+}
+html[data-lab-theme="dark"] .sc.sc-wait,html[data-lab-theme="dark"] .sc.sc-ask{background:rgba(245,165,60,.15);color:#f5a53c}
+html[data-lab-theme="dark"] .sc.sc-done{background:rgba(66,217,146,.14);color:#42d992}
+html[data-lab-theme="dark"] .sc.sc-work{background:rgba(88,155,250,.16);color:#6ca6ff}
+.pi{width:18px;height:18px;margin-top:3px;color:currentColor;display:block}.sc .pi{width:16px;height:16px;margin:0}
 .card.perm .nm{font-weight:650}
 .sw{font-size:12.5px;font-weight:600;color:var(--muted)}
 .sw.wait{color:var(--st-wait-ink)}.sw.fail{color:var(--danger)}
@@ -257,22 +270,33 @@ html.list-scrolled .lbar{opacity:1}html.list-scrolled .top h1{opacity:0}html.loc
 .chip[aria-pressed="true"]{background:var(--action);color:var(--action-ink)}
 .chip .n{opacity:.65;margin-left:4px;font-variant-numeric:tabular-nums}
 /* карточки */
-.pbar{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 14px}
+.pbar{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0 12px}
 .pbar[hidden]{display:none}
-.pchip{position:relative;flex:none;min-height:36px;padding:0 13px;border-radius:999px;background:var(--panel);color:var(--muted);font-size:13.5px;font-weight:500;box-shadow:var(--shadow);transition:background-color .15s,color .15s}
-.pchip::after{content:"";position:absolute;inset:-4px 0}
+.pchip{position:relative;flex:none;min-height:34px;padding:0 12px;border-radius:999px;background:var(--panel);color:var(--ink);font-size:13px;font-weight:600;box-shadow:var(--shadow);transition:background-color .15s,color .15s}
+.pchip::after{content:"";position:absolute;inset:-5px 0}
 .pchip[aria-pressed="true"]{background:var(--action);color:var(--action-ink);font-weight:600}
 .pbar:not([hidden]) ~ .list{padding-top:4px}
 .list{display:grid;gap:8px;padding:24px 0 calc(104px + env(safe-area-inset-bottom,0px));position:relative}  /* 24 from the quota tiles to the first label or card, on every tab */
 /* полка «ждут вас»: карточки вбок над списком; карточка — настоящая .card[data-id], раскрытие растёт из неё */
-.card{display:grid;grid-template-columns:32px minmax(0,1fr) auto;gap:2px 12px;align-items:center;background:var(--panel);border-radius:var(--r);box-shadow:var(--shadow);padding:9px 16px;text-align:left;width:100%}
+.card{display:grid;grid-template-columns:36px minmax(0,1fr) auto;gap:2px 12px;align-items:center;background:var(--panel);border-radius:var(--r);box-shadow:var(--shadow);padding:11px 16px;text-align:left;width:100%}
 .st{font-size:15px;line-height:1.35}
-.nm{font-weight:500;font-size:16px;line-height:1.3;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
-.tm{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
-.pbadge{font-style:normal;font-size:12px;font-weight:500;line-height:1.3;padding:2px 8px;border-radius:999px;background:var(--soft);color:var(--muted)}
+.nm{font-weight:600;font-size:15.5px;line-height:1.3;letter-spacing:-.01em;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
+.tm{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
+.pbadge{font-style:normal;font-size:11.5px;font-weight:600;line-height:1.3;padding:2px 8px;border-radius:999px;background:var(--soft);color:var(--muted)}
+.pbadge.p-agy{background:rgba(21,128,79,.11);color:#15804f}
+.pbadge.p-grok{background:rgba(40,85,232,.11);color:#2855e8}
+.pbadge.p-codex{background:rgba(200,109,10,.12);color:#b96508}
+@media (prefers-color-scheme:dark){
+  :root:not(.in-tg) .pbadge.p-agy{background:rgba(66,217,146,.14);color:#42d992}
+  :root:not(.in-tg) .pbadge.p-grok{background:rgba(109,141,255,.16);color:#7c9aff}
+  :root:not(.in-tg) .pbadge.p-codex{background:rgba(245,165,60,.15);color:#f5a53c}
+}
+html[data-lab-theme="dark"] .pbadge.p-agy{background:rgba(66,217,146,.14);color:#42d992}
+html[data-lab-theme="dark"] .pbadge.p-grok{background:rgba(109,141,255,.16);color:#7c9aff}
+html[data-lab-theme="dark"] .pbadge.p-codex{background:rgba(245,165,60,.15);color:#f5a53c}
 .dot.lim{background:var(--dot-wait,#e69d24);opacity:.5}
-.lim-tog{display:flex;align-items:center;gap:6px;width:100%;padding:0;background:transparent;text-align:left;min-height:36px;cursor:pointer}
-.lim-tog .lim-ch{color:var(--muted);font-size:13px}
+.lim-tog{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;min-height:46px;margin:4px 0 0;padding:12px 16px;border-radius:var(--r);background:var(--panel);color:var(--ink);font-size:14px;font-weight:600;text-align:left;cursor:pointer}
+.lim-tog .lim-ch{color:var(--muted);font-size:12.5px;font-weight:550;white-space:nowrap}
 .sro{background:var(--panel);border-radius:22px;padding:12px 16px;color:var(--muted);font-size:14px;text-align:center;box-shadow:var(--shadow);margin-bottom:6px}
 .sro[hidden],.compose[hidden],.slash[hidden],.clip[hidden],.natt[hidden]{display:none!important}
 .nharn{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 14px}
@@ -582,8 +606,8 @@ textarea.field{min-height:120px;resize:vertical}
 .note.pm-auto{max-width:100%;text-align:center;overflow-wrap:anywhere}
 @media (prefers-reduced-motion:reduce){.pm-th{transition:none}}
 </style>
-<link rel="stylesheet" href="/app/layers.css?v=10">
-<link rel="stylesheet" href="/app/menu.css?v=10">
+<link rel="stylesheet" href="/app/layers.css?v=11">
+<link rel="stylesheet" href="/app/menu.css?v=11">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
@@ -602,6 +626,10 @@ textarea.field{min-height:120px;resize:vertical}
 <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M16 16l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
 <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16.5h12l-1.4-2V10a4.6 4.6 0 0 0-9.2 0v4.5L6 16.5Zm4 2.5a2 2 0 0 0 4 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
 <symbol id="i-bell-off" viewBox="0 0 24 24"><path d="M6 16.5h12l-1.4-2V10a4.6 4.6 0 0 0-9.2 0v4.5L6 16.5Zm4 2.5a2 2 0 0 0 4 0M4 4l16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/></symbol>
+<symbol id="i-st-wait" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 8v4.5M12 15.8h.01" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/></symbol>
+<symbol id="i-st-done" viewBox="0 0 24 24"><path d="m6 12.5 4 4 8-9" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-st-work" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7.5V12l3 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-st-lim" viewBox="0 0 24 24"><rect x="7.5" y="6.5" width="3.2" height="11" rx="1" fill="none" stroke="currentColor" stroke-width="2"/><rect x="13.3" y="6.5" width="3.2" height="11" rx="1" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
 </defs></svg>
 <main id="list-screen" class="screen">
   <header class="top">
@@ -1150,6 +1178,8 @@ const STR = {
   "provAll": "All",
   "sumLimit": "on limit",
   "secLimit": "Quota paused · {n}",
+  "limShow": "Expand",
+  "limHide": "Collapse",
   "stLimit": "Quota limit",
   "roNative": "Read-only · local {p} session",
   "roHerdr": "Read-only · {p} terminal session",
@@ -1505,6 +1535,8 @@ const STR = {
   "provAll": "Все",
   "sumLimit": "на лимите",
   "secLimit": "На лимите квоты · {n}",
+  "limShow": "Развернуть",
+  "limHide": "Свернуть",
   "stLimit": "Лимит квоты",
   "roNative": "Только просмотр · локальная сессия {p}",
   "roHerdr": "Только просмотр · терминальная сессия {p}",
@@ -1682,7 +1714,7 @@ function renderList(){
   const qh = bar(t("h5"), q.h5, q.h5_reset ? t("until", {t: q.h5_reset}) : "") + bar(t("d7"), q.d7, "")
     + (q.pinned || []).map(r => bar(esc(r.title + (r.sub ? " · " + r.sub : "")), r.pct, r.reset ? t("until", {t: r.reset}) : "").replace('class="qbar"', `class="qbar" data-k="p:${esc(r.id)}"`)).join("");
   // плитки квот видны всегда, и при ждущих сессиях (владелец 13.11 01:52, скрин IMG_5735)
-  listHTML($("quota"), qh + (q.stale ? `<span></span><span style="grid-column:2/4">${t("staleQuota")}</span>` : ""));
+  listHTML($("quota"), qh + (qCashNote ? `<span data-cash="${esc(qCashNote)}" hidden></span>` : "") + (q.stale ? `<span></span><span style="grid-column:2/4">${t("staleQuota")}</span>` : ""));
   $("quota").hidden = !qh;
   listHTML($("sum"), parts.join("") || `<span>${t("noSessions")}</span>`);
   if (document.querySelector(".cw.open")) return;  // квота обновляется и при открытом свайпе
@@ -1704,9 +1736,10 @@ function renderList(){
     const isWait = grpOf(s) === "wait" || !!s.perm;
     const ds = isWait && waitOf(s) || detailOf(s);
     const lines = (s.perm || (grpOf(s) === "wait" && nWait <= 3)) ? " lines" : "";  // 2 строки вопроса: разрешению всегда, ждущим пока их ≤3, иначе плотнее — больше карточек на экране
-    const pv = provOf(s), pTag = (showProv || (s.provider && pv !== "claude")) ? `<i class="pbadge">${esc(pv)}</i> ` : "";
+    const pv = provOf(s), pTag = (showProv || (s.provider && pv !== "claude")) ? `<i class="pbadge p-${esc(pv)}">${esc(pv)}</i> ` : "";
+    const dc = dotCls(s), icoSym = dc === "wait" || dc === "ask" ? "st-wait" : dc === "work" ? "st-work" : dc === "lim" || dc === "fail" ? "st-lim" : "st-done";
     const swipe = (s.native || (s.capabilities && s.capabilities.archive === false)) ? "" : `<div class="ca"><button type="button" data-arch="${esc(s.id)}">${act}</button></div>`;
-    return `<div class="cw" data-cw="${esc(s.id)}"${swipe ? "" : ' data-noswipe="1"'}>${swipe}<button class="card${s.perm ? " perm" : ""}${lines}${s.id === current ? " cur" : ""}" type="button" data-id="${esc(s.id)}"><span class="sc" aria-hidden="true">${s.perm ? '<svg class="pi"><use href="#i-lock"/></svg>' : `<span class="dot ${dotCls(s)}"></span>`}</span><span class="nm">${esc(nameOf(s))}</span><span class="tm">${pTag}<span>${esc(s.ago)}</span></span>${ds ? `<span class="ds">${esc(ds)}</span>` : ""}${tags.length ? `<span class="tags">${tags.join(" ")}</span>` : ""}</button></div>`;
+    return `<div class="cw" data-cw="${esc(s.id)}"${swipe ? "" : ' data-noswipe="1"'}>${swipe}<button class="card${s.perm ? " perm" : ""}${lines}${s.id === current ? " cur" : ""}" type="button" data-id="${esc(s.id)}"><span class="sc sc-${s.perm ? "wait" : dc}" aria-hidden="true">${s.perm ? '<svg class="pi"><use href="#i-lock"/></svg>' : `<svg class="si"><use href="#i-${icoSym}"/></svg>`}</span><span class="nm">${esc(nameOf(s))}</span><span class="tm">${pTag}<span>${esc(s.ago)}</span></span>${ds ? `<span class="ds">${esc(ds)}</span>` : ""}${tags.length ? `<span class="tags">${tags.join(" ")}</span>` : ""}</button></div>`;
   };
   // «Активные» — разделы: сначала разрешения и то, что ждёт вас, затем в работе, внизу свёрнуто «на лимите»
   let body;
@@ -1716,7 +1749,7 @@ function renderList(){
   if (!qq && (filter === "act" || filter === "wait")){
     const w = rows.filter(s => grpOf(s) === "wait"), k = filter === "act" ? rows.filter(s => grpOf(s) === "work") : [], lim = filter === "act" ? rows.filter(s => grpOf(s) === "limit") : [];
     const openLim = limOpen !== null ? limOpen : lim.length <= 3;
-    const limSec = lim.length ? `<button class="lsec sub lim-tog" type="button" id="lim-tog" aria-expanded="${openLim}"><span>${esc(t("secLimit", {n: lim.length}))}</span><span class="lim-ch" aria-hidden="true">${openLim ? "▾" : "▸"}</span></button>` + (openLim ? lim.map(card).join("") : "") : "";
+    const limSec = lim.length ? `<button class="lim-tog" type="button" id="lim-tog" aria-expanded="${openLim}"><span>${esc(t("secLimit", {n: lim.length}))}</span><span class="lim-ch">${esc(t(openLim ? "limHide" : "limShow"))}</span></button>` + (openLim ? lim.map(card).join("") : "") : "";
     body = permSec + (w.length ? `<div class="lsec pri">${t("secWait", {n: w.length})}</div>` + w.map(card).join("") : "") + (k.length ? `<div class="lsec sub">${t("secWork", {n: k.length})}</div>` + k.map(card).join("") : "") + limSec;
   } else body = permSec + rows.map(card).join("");
   let main;
@@ -2887,7 +2920,19 @@ if (location.hash === "#perms") openPerms();  // deep link for the design gate
 
 /* лист «Квоты»: Claude + строки CC_STATUS_FILE; «Обновить» сервер пускает не чаще мин. интервала, иначе отдаёт кэш */
 const hm = ts => new Date(ts * 1000).toLocaleTimeString(LOC(), {hour: "2-digit", minute: "2-digit"});
+let qCashNote = "";
+function syncQuotaCash(q){
+  if (!q || !Array.isArray(q.rows)) return;
+  const or = q.rows.find(r => r && (r.id === "openrouter" || /openrouter/i.test(r.title || "")));
+  const m = or && String(or.sub || "").match(/\$[\d.,]+/);
+  const note = or ? (m ? `${or.title} ${m[0]}` : "") : "";
+  if (qCashNote !== note){
+    qCashNote = note;
+    if (data) renderList();
+  }
+}
 function quotaPaint(q){
+  syncQuotaCash(q);
   const c = q.claude || {}, rows = [];
   const pct = v => v == null ? "" : Math.round(v) + " %";
   if (c.h5 != null) rows.push({title: "Claude", sub: t("h5") + (c.h5_reset ? " · " + t("until", {t: c.h5_reset}) : ""), pct: c.h5});
@@ -3425,6 +3470,7 @@ async function boot(){
   if (STANDALONE && !deviceToken && !DEV){ show("gate"); return; }
   try{ if (sessionStorage.getItem("cc-att")){ sessionStorage.removeItem("cc-att"); toast(t("attLost")); } }catch(e){}
   show("list"); await loadList();
+  api("quota").then(syncQuotaCash).catch(() => {});
   const sid = hash.get("s"); if (sid) openSession(sid);
   if (hash.has("new")) openNew(true);  // deep link for the design gate: after boot's show("list"), not before it
   if (STANDALONE && "serviceWorker" in navigator){ try{ await navigator.serviceWorker.register("/app/sw.js", {scope: "/app/"}); }catch(e){} }
@@ -3455,8 +3501,8 @@ applyI18n();
 boot();
 })();
 </script>
-<script src="/app/layers.js?v=10" defer></script>
-<script src="/app/menu.js?v=10" defer></script>
-<script src="/app/voice.js?v=10" defer></script>
+<script src="/app/layers.js?v=11" defer></script>
+<script src="/app/menu.js?v=11" defer></script>
+<script src="/app/voice.js?v=11" defer></script>
 </body>
 </html>
