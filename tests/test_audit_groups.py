@@ -78,11 +78,11 @@ class LoginBoxSecretTests(unittest.TestCase):
         self.home = tempfile.TemporaryDirectory()
         self.addCleanup(self.home.cleanup)
         h = self.home.name
-        self.real = os.path.join(h, ".local/lib/codex/bin/codex")
+        self.real = os.path.join(h, ".local/lib/grok/bin/grok")
         os.makedirs(os.path.dirname(self.real))
         open(self.real, "w").close()
         os.chmod(self.real, 0o755)
-        self.auth = os.path.join(h, ".codex/auth.json")
+        self.auth = os.path.join(h, ".grok/auth.json")
         os.makedirs(os.path.dirname(self.auth))
         self.secret = "tok-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123"
         with open(self.auth, "w") as f:
@@ -98,28 +98,17 @@ class LoginBoxSecretTests(unittest.TestCase):
         os.environ.pop("CC_CODEX_AUTH_RO", None)
 
     def cmd(self):
-        return cc.login_boxed("codex", self.cwd, "q", "m1")
+        return cc.login_boxed("grok", self.cwd, "q", "m1")
 
     def test_answer_is_scrubbed_of_login_file_values(self):
-        out = cc.scrub_auth("codex", "key: %s and a piece %s end; tiny-secret stays; refresh-0123456789abcdefXYZ" % (
+        out = cc.scrub_auth("grok", "key: %s and a piece %s end; tiny-secret stays; refresh-0123456789abcdefXYZ" % (
             self.secret, self.secret[5:25]))
         self.assertNotIn(self.secret[5:25], out)
         self.assertNotIn("ABCDEFGHIJKLMNOP", out)
         self.assertNotIn("refresh-0123456789abcdefXYZ", out)
         self.assertIn("tiny-secret stays", out)  # < 16 chars: untouched
-        self.assertEqual(cc.scrub_auth("codex", "an ordinary answer"), "an ordinary answer")
+        self.assertEqual(cc.scrub_auth("grok", "an ordinary answer"), "an ordinary answer")
 
-    def test_codex_answer_sent_to_the_group_is_scrubbed(self):
-        e, fake = responder_env(self)
-        e.bot.cfg.responder_engine = "codex"
-        e.bot._spawn = lambda fn, *a: fn(*a)
-        got = []
-        e.bot.responder_answer = got.append
-        r = mock.Mock(returncode=0, stdout="the token is %s ok" % self.secret, stderr="")
-        with mock.patch.object(cc, "login_boxed", return_value=["x"]), mock.patch.object(cc.subprocess, "run", return_value=r):
-            e.bot.responder_codex_run("p", "")
-        self.assertNotIn(self.secret, got[0])
-        self.assertIn("the token is", got[0])
 
     def test_clone_secret_files_are_masked_with_dev_null(self):
         cmd = self.cmd()
@@ -146,13 +135,6 @@ class LoginBoxSecretTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"CC_BOX_ETC": "1"}):
             self.assertIn("/etc", self.cmd())
 
-    def test_codex_runs_without_commands_unless_switched_back(self):
-        cmd = self.cmd()  # N5: the login file is mounted, so no shell may read it out in another encoding
-        self.assertIn("shell_tool", cmd[cmd.index("--disable") + 1:])
-        self.assertIn("unified_exec", cmd)
-        self.assertLess(cmd.index("unified_exec"), cmd.index("--"))
-        with mock.patch.dict(os.environ, {"CC_CODEX_SHELL": "1"}):
-            self.assertNotIn("--disable", self.cmd())
 
     def test_a_fresh_install_gets_an_empty_rules_file_once(self):
         path = os.path.join(self.cwd, "cfg", "perms.json")  # N1: the runner refuses to start without one

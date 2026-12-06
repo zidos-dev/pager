@@ -3116,40 +3116,23 @@ class WebAuthStaticTests(unittest.TestCase):
 
 
 class CodexBoxTests(unittest.TestCase):
-    def test_box_sees_only_the_login_of_codex_and_no_bot_environment(self):
+    def test_box_sees_only_the_login_of_grok_and_no_bot_environment(self):
         with tempfile.TemporaryDirectory() as home:
-            os.makedirs(os.path.join(home, ".codex"))
-            auth = os.path.join(home, ".codex", "auth.json")
+            os.makedirs(os.path.join(home, ".grok"))
+            auth = os.path.join(home, ".grok", "auth.json")
             with open(auth, "w") as f:
                 f.write("{}")
             with mock.patch.dict(os.environ, {"HOME": home}), mock.patch("shutil.which", side_effect=lambda x: "/usr/bin/" + x):
-                cmd = cc.login_boxed("codex", _BOX_CWD, "вопрос", "m1")
+                cmd = cc.login_boxed("grok", _BOX_CWD, "вопрос", "m1")
                 os.remove(auth)
                 with self.assertRaises(OSError):  # not signed in: the fallback fails closed
-                    cc.login_boxed("codex", _BOX_CWD, "вопрос")
+                    cc.login_boxed("grok", _BOX_CWD, "вопрос")
         i = cmd.index("--tmpfs", cmd.index("--tmpfs", cmd.index("--tmpfs") + 1) + 1)
-        self.assertEqual(cmd[i + 1:i + 5], [os.path.join(home, ".codex"), "--bind", auth, auth])
+        self.assertEqual(cmd[i + 1:i + 5], [os.path.join(home, ".grok"), "--bind", auth, auth])
         self.assertIn("--clearenv", cmd)
         self.assertIn("/run/systemd/resolve", cmd)
         self.assertEqual(cmd[cmd.index("-m") + 1], "m1")
 
-    def test_box_does_not_mount_the_directory_of_the_codex_symlink(self):
-        """~/.local/bin/codex -> ~/.codex/packages/…/bin/codex: only the package is visible, not ~/.local/bin with the owner's scripts."""
-        with tempfile.TemporaryDirectory() as home:
-            real = os.path.join(home, ".codex", "packages", "r1", "bin", "codex")
-            os.makedirs(os.path.dirname(real)); open(real, "w").close()
-            link = os.path.join(home, ".local", "bin", "codex")
-            os.makedirs(os.path.dirname(link)); os.symlink(real, link)
-            open(os.path.join(home, ".codex", "auth.json"), "w").close()
-            with mock.patch.dict(os.environ, {"HOME": home}), mock.patch("shutil.which", side_effect=lambda x: "/usr/bin/bwrap" if x == "bwrap" else link):
-                cmd = cc.login_boxed("codex", _BOX_CWD, "q")
-            self.assertNotIn(os.path.join(home, ".local", "bin"), cmd)
-            self.assertIn(os.path.join(home, ".codex", "packages", "r1"), cmd)
-            plain = os.path.join(home, ".local", "bin", "codex2")
-            open(plain, "w").close()  # a bare binary in ~/.local/bin: its «package» would be ~/.local — refuse
-            with mock.patch.dict(os.environ, {"HOME": home}), mock.patch("shutil.which", side_effect=lambda x: "/usr/bin/bwrap" if x == "bwrap" else plain):
-                with self.assertRaises(OSError):
-                    cc.login_boxed("codex", _BOX_CWD, "q")
 
 
 class ModelSheetTests(unittest.TestCase):
@@ -3215,23 +3198,6 @@ class ModelSheetTests(unittest.TestCase):
         self.save(provider="glm", model="glm-5.2")
         self.assertEqual(self.chk.call_args[0], ("https://api.z.ai/api/anthropic", "sk-secret-123", "glm-5.2"))
 
-    def test_codex_needs_its_login_and_switches_back(self):
-        self.rc = 1
-        self.assertEqual(self.save(provider="codex")[1], {"ok": False, "error": "codex"})
-        self.rc = 0
-        self.assertTrue(self.save(provider="codex")[1]["ok"])
-        self.assertEqual(self.e.bot.cfg.responder_engine, "codex")
-        self.assertEqual(self.e.bot.api_dispatch(1, "GET", "/api/model", None)[1]["group"]["engine"], "codex")
-        self.assertEqual(cc.env_read(self.e.bot.cfg.env_path)["CC_RESPONDER_ENGINE"], "codex")
-        self.save(provider="glm", key="sk-secret-123")  # my sessions' model leaves the group bot alone
-        self.assertEqual(self.e.bot.cfg.responder_engine, "codex")
-        self.assertEqual(self.save(target="group", engine="sdk")[1]["ok"], True)
-        self.assertEqual(self.e.bot.cfg.responder_engine, "sdk")
-        self.assertNotIn("CC_RESPONDER_ENGINE", cc.env_read(self.e.bot.cfg.env_path))
-        self.assertEqual(cc.env_read(self.e.bot.cfg.env_path)["TG_BOT_TOKEN"], "1:x")
-        got = self.e.bot.api_dispatch(1, "GET", "/api/model", None)[1]
-        self.assertEqual(got["provider"], "glm")
-        self.assertNotIn("codex", [p["id"] for p in got["presets"]])  # Codex is a group engine, not a sessions model
 
     def test_claude_code_login_needs_its_sign_in_and_stores_no_key(self):
         out = {"v": '{"loggedIn": false}'}
@@ -3261,20 +3227,11 @@ class ModelSheetTests(unittest.TestCase):
         cfg.responder_token, cfg.responder_chat = "9:secret-token", -100500
         self.assertEqual(bot.api_dispatch(1, "GET", "/api/bots", None)[1]["bots"], [])
         cdir = os.path.join(cfg.home, ".config/zidos-pager/bots/my_group_bot")
-        cc.bots_write(cdir + "/env", "CC_RESPONDER_CHAT=-100500\nCC_RESPONDER_ENGINE=codex\n")
+        cc.bots_write(cdir + "/env", "CC_RESPONDER_CHAT=-100500\nCC_RESPONDER_ENGINE=grok\n")
         with mock.patch.object(cc, "bots_service", return_value=True):
             got = bot.api_dispatch(1, "GET", "/api/bots", None)[1]["bots"]
-        self.assertEqual([(b["slug"], b["chat"], b["chat_title"], b["engine"]) for b in got], [("my_group_bot", -100500, "-100500", "codex")])
+        self.assertEqual([(b["slug"], b["chat"], b["chat_title"], b["engine"]) for b in got], [("my_group_bot", -100500, "-100500", "grok")])
 
-    def test_codex_model_is_chosen_or_left_default(self):
-        self.assertTrue(self.save(provider="codex", model="gpt-6.1-sol")[1]["ok"])
-        self.assertEqual(cc.env_read(self.e.bot.cfg.env_path)["CC_CODEX_MODEL"], "gpt-6.1-sol")
-        self.assertEqual(self.e.bot.cfg.codex_model, "gpt-6.1-sol")
-        self.assertEqual(self.e.bot.api_dispatch(1, "GET", "/api/model", None)[1]["group"]["codex_model"], "gpt-6.1-sol")
-        self.assertTrue(self.save(target="group", engine="codex", model="gpt-6.1-sol")[1]["ok"])
-        self.assertEqual(self.save(provider="codex", model="a b\nC=1")[1], {"ok": False, "error": "model"})
-        self.assertTrue(self.save(provider="codex")[1]["ok"])
-        self.assertNotIn("CC_CODEX_MODEL", cc.env_read(self.e.bot.cfg.env_path))
 
     def test_failed_restart_is_reported(self):
         self.rc = 1
@@ -3347,7 +3304,7 @@ class WebApiTests(unittest.TestCase):
             if args[-1:] == ["make-status"]:
                 calls.append(e.t["v"])
                 with open(e.cfg.status_file, "w") as f:
-                    json.dump([{"id": "codex", "title": "Codex", "sub": "неделя", "pct": 140, "reset": BASE + 3600, "hot": True},
+                    json.dump([{"id": "grok", "title": "Grok", "sub": "неделя", "pct": 140, "reset": BASE + 3600, "hot": True},
                                {"id": "mem", "title": "Память", "sub": "1203 записи", "pct": None, "reset": None},
                                "мусор", {"title": 5}], f)
                 return 0, ""
@@ -3391,7 +3348,7 @@ class WebApiTests(unittest.TestCase):
         st, obj, _ = self.w.req("POST", "/api/quota/refresh", {})
         self.assertEqual((st, obj["refreshed"], len(calls)), (200, True, 1))
         rows = obj["rows"]
-        self.assertEqual([r["id"] for r in rows], ["codex", "mem"])  # строки без названия отброшены
+        self.assertEqual([r["id"] for r in rows], ["grok", "mem"])  # строки без названия отброшены
         self.assertEqual(rows[0]["pct"], 100.0)
         self.assertRegex(rows[0]["reset"], r"^\d\d:\d\d$")
         self.assertIsNone(rows[1]["pct"])
@@ -3408,13 +3365,13 @@ class WebApiTests(unittest.TestCase):
         self._status_env()
         with open(self.e.cfg.status_file, "w") as f:
             json.dump([{"id": "glm", "title": "GLM", "pct": 88, "reset": BASE - 60},
-                       {"id": "codex", "title": "Codex", "pct": 41, "reset": BASE + 3600},
+                       {"id": "grok", "title": "Grok", "pct": 41, "reset": BASE + 3600},
                        {"id": "gem", "title": "Gemini", "pct": 12}], f)
         st, obj, _ = self.w.req("GET", "/api/quota")
         r = {x["id"]: x for x in obj["rows"]}
         self.assertEqual((r["glm"]["pct"], r["glm"]["reset"]), (None, None))
-        self.assertEqual(r["codex"]["pct"], 41.0)
-        self.assertIsNotNone(r["codex"]["reset"])
+        self.assertEqual(r["grok"]["pct"], 41.0)
+        self.assertIsNotNone(r["grok"]["reset"])
         self.assertEqual(r["gem"]["pct"], 12.0)
         self.assertEqual(obj["min_interval"], 300)
 
@@ -3437,14 +3394,14 @@ class WebApiTests(unittest.TestCase):
     def test_quota_pin_row_goes_to_sessions_tiles_and_back(self):
         self._status_env()
         self.w.req("POST", "/api/quota/refresh", {})
-        st, obj, _ = self.w.req("POST", "/api/quota/pins", {"id": "codex", "on": True})
-        self.assertEqual((st, obj["pins"]), (200, ["codex"]))
+        st, obj, _ = self.w.req("POST", "/api/quota/pins", {"id": "grok", "on": True})
+        self.assertEqual((st, obj["pins"]), (200, ["grok"]))
         self.w.req("POST", "/api/quota/pins", {"id": "mem", "on": True})  # строка без процента: в плитки не идёт
         st, obj, _ = self.w.req("GET", "/api/sessions")
-        self.assertEqual([(r["id"], r["pct"]) for r in obj["quota"]["pinned"]], [("codex", 100.0)])
+        self.assertEqual([(r["id"], r["pct"]) for r in obj["quota"]["pinned"]], [("grok", 100.0)])
         st, obj, _ = self.w.req("GET", "/api/quota")
-        self.assertEqual(obj["pins"], ["codex", "mem"])  # список общий для устройств: лежит рядом с env
-        st, obj, _ = self.w.req("POST", "/api/quota/pins", {"id": "codex", "on": False})
+        self.assertEqual(obj["pins"], ["grok", "mem"])  # список общий для устройств: лежит рядом с env
+        st, obj, _ = self.w.req("POST", "/api/quota/pins", {"id": "grok", "on": False})
         self.assertEqual(obj["pins"], ["mem"])
         self.assertEqual(self.w.req("GET", "/api/sessions")[1]["quota"]["pinned"], [])
         self.assertEqual(self.w.req("POST", "/api/quota/pins", {"on": True})[0], 400)
@@ -11173,37 +11130,7 @@ class ResponderTests(unittest.TestCase):
                 id="s-aabbccdd", state="error", chat=True, detail="rate_limit")}})
         return e, fake, calls
 
-    def test_rate_limit_answers_through_codex(self):
-        e, fake, calls = self.codex_case()
-        cmd, kw = calls[0]
-        self.assertTrue(cmd[0].endswith("bwrap"))  # Codex «read-only» still reads the home: confined to the clone
-        self.assertIn(self.codex_home, cmd[cmd.index("--tmpfs", cmd.index("/tmp")) + 1:][:1])
-        i = cmd.index("exec")
-        self.assertEqual(cmd[i:i + 3], ["exec", "--sandbox", "read-only"])
-        self.assertEqual(cmd[-2], "--")
-        self.assertEqual(cmd[cmd.index("-C") + 1], e.bot.cfg.responder_cwd)
-        self.assertIs(kw["stdin"], cc.subprocess.DEVNULL)
-        self.assertIn("вопрос про квоту", cmd[-1])
-        self.assertIn("Ответ кодекса", self.to_group(e)[-1]["text"])
-        self.assertIn("ответил Codex", self.to_group(e)[-1]["text"])
-        self.assertEqual(len(fake.calls("session.start")), 1)  # no retry in the same limit
 
-    def test_empty_credit_balance_answers_through_codex(self):
-        e, fake = responder_env(self)
-        calls = []
-
-        def run(cmd, **kw):
-            calls.append(cmd)
-            return subprocess.CompletedProcess(cmd, 0, "Ответ кодекса", "")
-        e.bot._spawn = lambda fn, *a: fn(*a)
-        with mock.patch.dict(os.environ, self.fake_codex()), mock.patch.object(cc.subprocess, "run", run):
-            e.bot.handle_update(gmsg("@cctg_bot как успехи?"))
-            # verbatim from the 02.11 outage: the CLI's own result on an API key with no credit
-            e.bot.sdk_on_event({"event": "turn.result", "data": {
-                "id": "s-aabbccdd", "subtype": "success", "is_error": True, "cost_usd": 0.0,
-                "result": "Credit balance is too low"}})
-        self.assertEqual(len(calls), 1)
-        self.assertIn("Ответ кодекса", self.to_group(e)[-1]["text"])
 
     def test_blocked_clone_pull_tells_the_owner_once(self):
         e, fake = responder_env(self)
@@ -11234,25 +11161,8 @@ class ResponderTests(unittest.TestCase):
                 e.bot.handle_update(gmsg("@cctg_bot вопрос %d" % i, mid=10 + i))
         return e, fake, calls
 
-    def test_codex_engine_routes_without_sdk_calls(self):
-        e, fake, calls = self.engine_case()
-        self.assertEqual(fake.calls("session.start") + fake.calls("session.send"), [])
-        self.assertNotIn("-m", calls[0])
-        self.assertIn("Ответ кодекса", self.to_group(e)[-1]["text"])
-        self.assertNotIn("ответил Codex", self.to_group(e)[-1]["text"])
-        self.assertIn("only read and answer", calls[0][-1])
-        self.assertNotIn("confirm", calls[0][-1])
 
-    def test_codex_engine_passes_the_model(self):
-        e, fake, calls = self.engine_case(model="gpt-x")
-        self.assertEqual(calls[0][calls[0].index("-m") + 1], "gpt-x")
 
-    def test_codex_engine_failure_is_neutral_and_the_queue_moves_on(self):
-        e, fake, calls = self.engine_case(rc=1, n=2)
-        self.assertEqual(len(calls), 2)
-        texts = [m["text"] for m in self.to_group(e)]
-        self.assertIn("Передам владельцу", texts[0])
-        self.assertIn("Ответ кодекса", texts[1])
 
     def codex_quota_case(self, claude_out=False, engine="codex", err="ERROR: You've hit your usage limit. Try again later."):
         e, fake = responder_env(self)
@@ -11271,14 +11181,6 @@ class ResponderTests(unittest.TestCase):
                     id="s-aabbccdd", state="error", chat=True, detail="rate_limit")}})
         return e, fake, calls
 
-    def test_codex_quota_hands_the_question_to_the_sdk_once(self):
-        e, fake, calls = self.codex_quota_case()
-        self.assertEqual(len(calls), 1)
-        self.assertEqual(len(fake.calls("session.start")), 1)  # the console's model takes it over
-        self.done(e, "s-aabbccdd", "Ответ Claude")
-        text = self.to_group(e)[-1]["text"]
-        self.assertIn("Ответ Claude", text)
-        self.assertIn("квота Codex исчерпана", text)
 
     def test_grok_and_gemini_quota_errors_hand_the_question_to_the_sdk(self):
         for engine, err, title in (("grok", "Error: 429 Too Many Requests: rate limit exceeded", "Grok"),
@@ -11288,22 +11190,8 @@ class ResponderTests(unittest.TestCase):
             self.done(e, "s-aabbccdd", "Ответ Claude")
             self.assertIn("квота %s исчерпана" % title, self.to_group(e)[-1]["text"])
 
-    def test_both_quotas_out_is_one_plain_failure_without_ping_pong(self):
-        e, fake, calls = self.codex_quota_case(claude_out=True)
-        self.assertEqual(len(calls), 1)  # Codex is not asked a second time
-        self.assertIn("Передам владельцу", self.to_group(e)[-1]["text"])
 
-    def test_codex_engine_off_keeps_the_sdk_and_fallback(self):
-        e, fake, calls = self.codex_case()
-        self.assertEqual(len(fake.calls("session.start")), 1)
-        self.assertNotIn("-m", calls[0][0])
-        self.assertNotIn("only read and answer", calls[0][0][-1])
-        self.assertIn("ответил Codex", self.to_group(e)[-1]["text"])
 
-    def test_codex_failure_is_a_plain_failure(self):
-        e, fake, calls = self.codex_case(rc=1)
-        self.assertEqual(len(calls), 1)
-        self.assertIn("Передам владельцу", self.to_group(e)[-1]["text"])
 
     def test_codex_fallback_can_be_switched_off(self):
         e, fake, calls = self.codex_case(env={"CC_RESPONDER_CODEX_FALLBACK": "0"})
@@ -14125,7 +14013,7 @@ class MultiHarnessAndLimitTests(unittest.TestCase):
         st, data, _ = w.req("GET", "/api/sessions")
         self.assertEqual(st, 200)
         by_id = {r["id"]: r for r in data["sessions"]}
-        self.assertIn("n-codex-" + codex_uid, by_id)
+        self.assertNotIn("n-codex-" + codex_uid, by_id)  # Codex is off: no native rows
         self.assertNotIn("n-codex-" + codex_shared, by_id)  # deduplicated against Herdr!
         self.assertIn("n-agy-" + agy_uid, by_id)
         self.assertNotIn("n-agy-" + evil_uid, by_id)  # symlink rejected!
@@ -14134,7 +14022,6 @@ class MultiHarnessAndLimitTests(unittest.TestCase):
         self.assertEqual(by_id["n-agy-" + agy_uid]["name"], "Audit Zidos multi-harness UI")
         self.assertEqual(by_id["n-agy-" + agy_uid]["provider"], "agy")
         self.assertFalse(by_id["n-agy-" + agy_uid]["capabilities"]["reply"])
-        self.assertTrue(by_id["n-codex-" + codex_uid]["capabilities"]["reply"])
 
         # Passive native sessions NEVER enter self.known, store.json, or Telegram forum topics
         self.assertNotIn("n-agy-" + agy_uid, e.bot.known)
@@ -14151,9 +14038,8 @@ class MultiHarnessAndLimitTests(unittest.TestCase):
         queued = []
         e.bot.run = lambda args, timeout=30, cwd=None, input_text=None: (queued.append(args) or (0, "ok"))
         st_s, res_s, _ = w.req("POST", "/api/session/n-codex-%s/send" % codex_uid, {"text": "ping codex"})
-        self.assertEqual(st_s, 200)
-        self.assertTrue(res_s["ok"])
-        self.assertEqual(queued[-1], [cbin, "queue", "--thread", codex_uid, "--message", "ping codex"])
+        self.assertEqual(queued, [])  # nothing is queued: Codex is off
+        self.assertFalse(res_s.get("ok"))
 
         st_ro, res_ro, _ = w.req("POST", "/api/session/n-grok-%s/send" % grok_uid, {"text": "nope"})
         self.assertEqual(st_ro, 200)
@@ -14164,37 +14050,6 @@ class MultiHarnessAndLimitTests(unittest.TestCase):
             ids_off = {r["id"] for r in w.req("GET", "/api/sessions")[1]["sessions"]}
             self.assertNotIn("n-agy-" + agy_uid, ids_off)
 
-    def test_api_new_codex_runs_headless_and_rejects_grok_agy(self):
-        w = WebEnv(self)
-        e = w.e
-        home = e.bot.cfg.home
-        bin_dir = os.path.join(home, ".local", "bin")
-        os.makedirs(bin_dir, exist_ok=True)
-        cbin = os.path.join(bin_dir, "codex")
-        with open(cbin, "w", encoding="utf-8") as f:
-            f.write("#!/bin/sh\nexit 0\n")
-        os.chmod(cbin, 0o700)
-
-        calls = []
-        e.bot.spawn = lambda fn, *a: fn(*a)
-        e.bot.run = lambda args, timeout=30, cwd=None, input_text=None: (calls.append(args) or (0, "Codex task finished."))
-
-        st, res, _ = w.req("POST", "/api/new", {"engine": "codex", "cwd": home, "text": "Run lint check"})
-        self.assertEqual(st, 200)
-        self.assertTrue(res["ok"])
-        csid = res["id"]
-        self.assertTrue(csid.startswith("c-"))
-        self.assertEqual(calls[-1], [cbin, "exec", "--skip-git-repo-check", "-C", home, "--", "Run lint check"])
-
-        det = w.req("GET", "/api/session/" + csid)[1]
-        self.assertEqual(det["provider"], "codex")
-        self.assertEqual(det["state"], "done")
-        self.assertEqual(len(det["history"]), 2)
-
-        for bad_eng in ("agy", "grok"):
-            st_b, res_b, _ = w.req("POST", "/api/new", {"engine": bad_eng, "cwd": home, "text": "hi"})
-            self.assertEqual(st_b, 400)
-            self.assertFalse(res_b["ok"])
 
     def test_agy_skips_swarm_children_and_probes_and_reads_summaries_db(self):
         import sqlite3

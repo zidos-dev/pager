@@ -276,26 +276,7 @@ class RegistryTests(BotsCase):
             self.assertEqual(self.save(about="x")["bot"]["error"],
                              "SDK runner is not installed: run python3 setup.py again and choose a model")
 
-    def test_codex_provider_needs_a_login(self):
-        self.add()
-        with mock.patch.object(cc.subprocess, "run", return_value=mock.Mock(returncode=1)):
-            self.assertEqual(self.save(provider="codex")["error"], "codex")
-        with mock.patch.object(cc.subprocess, "run", return_value=mock.Mock(returncode=0)):
-            r = self.save(provider="codex")
-        self.assertEqual((r["bot"]["engine"], r["bot"]["provider"]), ("codex", "codex"))
 
-    def test_codex_model_is_saved_and_shown(self):  # 08.11 20:27: the Codex bot had no model choice in its card
-        self.add()
-        with mock.patch.object(cc.subprocess, "run", return_value=mock.Mock(returncode=0)):
-            r = self.save(provider="codex", model="gpt-6.1-sol")
-            self.assertEqual((r["bot"]["engine"], r["bot"]["model"]), ("codex", "gpt-6.1-sol"))
-            self.assertEqual(cc.read_env_file(self.cdir + "/env")["CC_CODEX_MODEL"], "gpt-6.1-sol")
-            r = self.save(provider="codex", model="gpt-6.2")  # the same provider, another model: still a change
-            self.assertEqual(r["bot"]["model"], "gpt-6.2")
-            self.assertEqual(self.save(provider="codex", model="bad name!")["error"], "model")
-            r = self.save(provider="codex", model="")  # empty: the default of ~/.codex/config.toml
-        self.assertNotIn("CC_CODEX_MODEL", cc.read_env_file(self.cdir + "/env"))
-        self.assertEqual(r["bot"]["model"], "")
 
     def test_grok_and_gemini_need_their_login_file(self):  # no key, no `status` command: the CLI's login file is the proof
         self.add()
@@ -317,12 +298,6 @@ class RegistryTests(BotsCase):
             self.assertTrue(cc.login_ok("grok", None))
             self.assertFalse(cc.login_ok("gemini", None))
 
-    def test_old_codex_env_works_without_migration(self):  # prod env files: only CC_RESPONDER_ENGINE=codex and CC_CODEX_MODEL
-        cc.bots_write(self.cdir + "/env", "CC_RESPONDER_ENGINE=codex\nCC_CODEX_MODEL=gpt-6.1-sol\nTG_BOT_TOKEN=1:x\n")
-        b = cc.bots_get(self.cfg, "demo_bot")
-        self.assertEqual((b["engine"], b["provider"], b["model"]), ("codex", "codex", "gpt-6.1-sol"))
-        self.assertEqual((cc.bots_engine({"CC_RESPONDER_ENGINE": "Codex"}), cc.bots_engine({"CC_RESPONDER_ENGINE": "nope"})), ("codex", "sdk"))
-        self.assertEqual(cc.engine_var("sdk"), "CC_CODEX_MODEL")
 
     def test_remove_stops_services_and_deletes_dirs(self):
         self.add()
@@ -410,10 +385,6 @@ class PersonaTests(BotsCase):
         self.assertEqual(self.persona(json.dumps({"name": "x"}))["error"], "persona_fail")
         self.assertEqual(self.persona(exc=OSError("net"))["error"], "persona_fail")
 
-    def test_codex_engine(self):
-        for eng in ("codex", "grok", "gemini"):
-            cc.env_update(self.cdir + "/env", {"CC_RESPONDER_ENGINE": eng})
-            self.assertEqual(self.persona("{}"), {"ok": False, "error": "persona_codex"})
 
     def test_request_shape(self):
         sent = {}
@@ -714,44 +685,6 @@ class AdoptTests(BotsCase):
         self.assertEqual(env["TG_BOT_TOKEN"], "T")
         return cc.Config(env_path=self.cfg.env_path, environ={"HOME": t})
 
-    def test_env_group_bot_moves_into_the_registry_once(self):
-        cfg = self.main_setup()
-        with mock.patch("sys.stderr", new_callable=io.StringIO) as err:
-            self.assertEqual(cc.bots_adopt(cfg), "demo_bot")
-        self.assertNotIn(TOKEN, err.getvalue())
-        self.assertNotIn(KEY, err.getvalue())
-        self.assertEqual(self.svc, [("start", "demo_bot")])
-        env = cc.env_read(self.cdir + "/env")
-        self.assertEqual((env["TG_BOT_TOKEN"], env["CC_ROLE"], env["CC_RESPONDER_CHAT"], env["CC_RESPONDER_CWD"]),
-                         (TOKEN, "responder", "-100500", self.home + "/proj"))
-        self.assertEqual((env["CC_RESPONDER_ENGINE"], env["CC_CODEX_MODEL"], env["CC_RESPONDER_RATE"]), ("codex", "gpt-6.1-sol", "12"))
-        self.assertEqual(env["CC_RESPONDER_BRIEF"], self.cdir + "/brief.md")
-        self.assertEqual(cc.bots_read(self.cdir + "/brief.md"), "Be kind.")
-        self.assertEqual(cc.perms_read(self.cdir + "/perms.json")["chat"], {"mode": "edits", "allow": ["Read"], "deny": []})
-        sdk = cc.env_read(self.cdir + "/sdk.env")
-        self.assertEqual((sdk["CC_SDK_MODEL"], sdk["CC_SDK_BUDGET"], sdk["CC_SDK_KEY_VAR"]), ("sonnet", "0", "ANTHROPIC_API_KEY"))
-        self.assertEqual(cc.env_read(self.cdir + "/keys.env"), {"ANTHROPIC_API_KEY": KEY})
-        self.assertEqual(mode(self.cdir + "/keys.env"), 0o600)
-        with open(self.sdir + "/state.json") as f:
-            st = json.load(f)
-        self.assertEqual((st["chat_tail"], st["resp_mids"], st["bl_seq"]), ([{"who": "A", "text": "x"}], [3], 1))
-        self.assertEqual(st["groups"], {"-100500": "-100500"})  # getChat gave no title here: the id, never «no group»
-        self.assertNotIn("responder", st)  # its session belongs to the console's runner
-        self.assertEqual(st["offset"], 70)  # the console's position on this token, not the console's own «offset»
-        self.assertEqual(cc.bots_read(self.sdir + "/responder.jsonl"), '{"q": "hi"}\n{"who": "Анна", "from": 5}\n')
-        self.assertIn('"mids": [1]', cc.bots_read(self.sdir + "/relay.json"))
-        self.assertEqual(cc.bots_read(self.sdir + "/reports/r1.md"), "report")
-        main = cc.env_read(cfg.env_path)
-        self.assertFalse([k for k in main if k in cc.ADOPT_ENV], main)
-        self.assertEqual(main["TG_BOT_TOKEN"], "T")
-        backups = [x for x in os.listdir(os.path.dirname(cfg.env_path)) if x.startswith("env.bak-adopt-")]
-        self.assertEqual(len(backups), 1)
-        b = cc.bots_get(cc.Config(env_path=cfg.env_path, environ={"HOME": self.home}), "demo_bot")
-        self.assertEqual((b["chat"], b["chat_title"], b["engine"], b["provider"]), (-100500, "-100500", "codex", "codex"))
-        # second start: nothing to adopt
-        self.svc.clear()
-        self.assertIsNone(cc.bots_adopt(cc.Config(env_path=cfg.env_path, environ={"HOME": self.home})))
-        self.assertEqual(self.svc, [])
 
     def test_a_half_done_adoption_is_redone(self):
         cfg = self.main_setup()

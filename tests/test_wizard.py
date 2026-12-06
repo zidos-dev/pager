@@ -249,11 +249,11 @@ class WizardTests(WizardBase):
         self.assertTrue(self.full_flow()["ok"])
         self.assertIn("--update", self.setup_args.read_text().splitlines())
 
-    def test_install_codex_engine(self):
+    def test_install_grok_engine(self):
         self.ssh_target()
         self.call("/api/bot", {"token": TOKEN})
         self.claim_owner()
-        self.assertEqual(self.call("/api/model", {"provider": "codex"})[1]["note"], "codex login on the server")
+        self.assertEqual(self.call("/api/model", {"provider": "grok"})[1]["note"], "grok login on the server")
         self.call("/api/install", {"lang": "ru"})
         for _ in range(300):
             log = self.call("/api/install/log?from=0")[1]
@@ -263,7 +263,7 @@ class WizardTests(WizardBase):
         self.assertTrue(log["ok"], log)
         args = self.setup_args.read_text().splitlines()
         self.assertNotIn("--with-sdk", args)
-        self.assertIn("CC_RESPONDER_ENGINE=codex", args)
+        self.assertIn("CC_RESPONDER_ENGINE=grok", args)
 
     def test_install_grok_engine(self):
         self.ssh_target()
@@ -345,7 +345,7 @@ class WizardTests(WizardBase):
             self.assertNotIn("bwrap", r["missing"])
             self.assertNotIn("socat", r["missing"])
             pres = {p["id"]: p for p in self.call("/api/state")[1]["presets"]}
-        self.assertFalse(pres["codex"]["available"])
+        self.assertNotIn("codex", pres)  # Codex is off
         self.assertTrue(pres["deepseek"]["available"])
 
     def test_missing_blocks(self):
@@ -434,7 +434,7 @@ class WindowsTests(WizardBase):
         self.assertEqual(r["os"], "Windows")
         self.assertEqual(self.call("/api/state")[1]["target"]["os"], "Windows")
         pres = {p["id"]: p for p in self.call("/api/state")[1]["presets"]}
-        self.assertFalse(pres["codex"]["available"])
+        self.assertNotIn("codex", pres)  # Codex is off
         self.assertTrue(pres["deepseek"]["available"])
         self.assertTrue(self.call("/api/bot", {"token": TOKEN})[1]["ok"])
         self.assertTrue(self.claim_owner()["ok"])

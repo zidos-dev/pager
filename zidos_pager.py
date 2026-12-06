@@ -514,6 +514,7 @@ _RU = {
     "🧹 Clean": "🧹 Очистить",
     "🧹 Remove topics": "🧹 Убрать топики",
     "Codex CLI is not installed on the server": "Codex CLI не установлен на сервере",
+    "Codex is turned off": "Codex недоступен: он отключён",
     "Codex queue failed": "Не удалось поставить сообщение в очередь Codex",
     "Message too long": "Сообщение слишком длинное",
     "No such session": "Такой сессии нет",
@@ -3301,13 +3302,7 @@ class LocalNativeSessions:
         return os.environ.get("CC_NATIVE_SESSIONS", "auto").strip().lower() not in ("off", "0", "false", "no")
 
     def codex_bin(self):
-        env_bin = os.environ.get("CC_CODEX_BIN")
-        if env_bin:
-            return shutil.which(env_bin)
-        cand = self.home / ".local/bin/codex"
-        if cand.is_file() and os.access(cand, os.X_OK):
-            return str(cand)
-        return shutil.which("codex")
+        return None  # Codex is off everywhere (owner, 06.12)
 
     def _open(self, path):
         p = Path(path)
@@ -3399,55 +3394,7 @@ class LocalNativeSessions:
         }
 
     def _codex(self, now, target_uid=None):
-        db = self._db(self.home / ".codex/state_5.sqlite")
-        if db is None:
-            return []
-        try:
-            cols = {r[1] for r in db.execute("PRAGMA table_info(threads)").fetchall()}
-            t_col = "title" if "title" in cols else "''"
-            f_col = "first_user_message" if "first_user_message" in cols else "''"
-            sql = "SELECT id, rollout_path, updated_at, cwd, %s, %s FROM threads WHERE archived=0" % (t_col, f_col)
-            if "source" in cols:
-                sql += " AND source IN ('cli','vscode','exec')"
-            args = []
-            if target_uid:
-                sql += " AND id=?"
-                args.append(target_uid)
-            else:
-                sql += " AND updated_at>?"
-                args.append(now - NATIVE_RECENT)
-            recs = db.execute(sql + " ORDER BY updated_at DESC LIMIT ?", args + [NATIVE_KEEP]).fetchall()
-        except sqlite3.Error:
-            return []
-        finally:
-            db.close()
-        can_reply = bool(self.codex_bin())
-        rows = []
-        for uid, rollout, modified, cwd, title, first_msg in recs:
-            uid = str(uid or "").lower()
-            if not re.fullmatch(NATIVE_UUID_RE, uid):
-                continue
-            has_hist = False
-            if rollout:
-                rp = Path(rollout)
-                try:
-                    rel = rp.relative_to(self.home / ".codex/sessions")
-                    if ".." not in rel.parts:
-                        self._paths[("codex", uid)] = rp
-                        has_hist = True
-                except ValueError:
-                    pass
-            ttl = _clean_one_line(title) or _clean_one_line(first_msg)
-            if not ttl and has_hist:
-                ttl = self._codex_head_title(self._paths[("codex", uid)])
-            try:
-                ts = float(modified)
-                if ts > 1e12:
-                    ts /= 1000.0
-            except (TypeError, ValueError):
-                ts = 0.0
-            rows.append(self._make_row("codex", uid, ts, ttl, cwd or "", can_reply=can_reply, has_hist=has_hist))
-        return rows
+        return []  # Codex is off (owner, 06.12): no rows, no replies
 
     def _codex_head_title(self, path):
         f = self._open(path)
@@ -3889,7 +3836,7 @@ class LocalNativeSessions:
             return False, _t(NATIVE_READ_ONLY)
         cbin = self.codex_bin()
         if not cbin:
-            return False, _t(NATIVE_READ_ONLY)
+            return False, _t("Codex is turned off")
         uid = m.group(2)
         if not self._codex(time.time(), target_uid=uid):
             return False, _t("No such session")
@@ -5094,12 +5041,6 @@ def _arg(text):
 
 
 LOGIN_ENGINES = {
-    "codex": {"title": "Codex", "bin": "codex", "bin_env": "CC_CODEX_BIN", "home": ".codex", "auth": ".codex/auth.json", "pkg": 2,
-              "status": ["codex", "login", "status"], "var": "CC_CODEX_MODEL", "parse": None,
-              "argv": lambda cwd, prompt, model: ["exec", "--sandbox", "read-only", "--skip-git-repo-check", "-C", cwd]
-              # no commands: the login file must stay mounted, and a shell would print it in any encoding (N5); CC_CODEX_SHELL=1 = old
-              + ([] if os.environ.get("CC_CODEX_SHELL") == "1" else ["--disable", "shell_tool", "--disable", "unified_exec"])
-              + (["-m", model] if model else []) + ["--", prompt]},
     "grok": {"title": "Grok", "bin": "grok", "bin_env": "CC_GROK_BIN", "home": ".grok", "auth": ".grok/auth.json", "pkg": 1,
              "status": None, "var": "CC_GROK_MODEL", "parse": _grok_answer,  # web search off: the chat text must not go to a search
              "argv": lambda cwd, prompt, model: ["-p", _arg(prompt), "--permission-mode", "plan", "--disable-web-search",
@@ -5122,7 +5063,7 @@ def bots_engine(env):
 
 
 def engine_var(eng):
-    return LOGIN_ENGINES.get(eng, LOGIN_ENGINES["codex"])["var"]  # the old Codex key serves any other engine too
+    return LOGIN_ENGINES.get(eng, {"var": "CC_CODEX_MODEL"})["var"]  # the old Codex key serves any other engine too
 
 
 def login_ok(eng, run):
@@ -5671,7 +5612,7 @@ def bots_files(cfg, slug, token, me, env_extra=None):
 
 
 ADOPT_ENV = ("CC_RESPONDER_TOKEN", "CC_RESPONDER_CHAT", "CC_RESPONDER_CWD", "CC_RESPONDER_BRIEF", "CC_RESPONDER_ENGINE",
-             "CC_RESPONDER_NAME", "CC_RESPONDER_RATE") + tuple(e["var"] for e in LOGIN_ENGINES.values())
+             "CC_RESPONDER_NAME", "CC_RESPONDER_RATE", "CC_CODEX_MODEL") + tuple(e["var"] for e in LOGIN_ENGINES.values())
 
 
 def bots_adopt(cfg):
@@ -8961,21 +8902,8 @@ class Bot:
         self.store.save()
 
     def responder_codex(self, ev):
-        """The Claude session stopped on the quota limit or an empty API balance (a fresh session would hit it too): the question goes
-        to Codex in a thread. -> True when it was taken (not the limit, switched off, or no question)."""
-        if os.environ.get("CC_RESPONDER_CODEX_FALLBACK") == "0" or not self._resp_busy:
-            return False
-        if not quota_stop(ev):
-            return False
-        rec = self._resp_busy
-        if rec.get("fell"):  # Codex already handed this question over: both are out, no ping-pong
-            return False
-        rec["fell"] = True
-        prompt = self.responder_prompt(rec, True) + self.CODEX_RO
-        self.responder_forget()
-        log("responder: Claude quota is out, the question goes to Codex")
-        self.responder_codex_run(prompt, _t("\n\n(answered by %s: the Claude quota is used up)") % LOGIN_ENGINES["codex"]["title"], engine="codex")
-        return True
+        """The Claude-quota fallback to Codex is gone: Codex is off everywhere (owner, 06.12)."""
+        return False
 
     @property
     def CODEX_RO(self):  # «answer in Russian» only in a Russian-language bot
@@ -11361,6 +11289,8 @@ class Bot:
         for r in raw if isinstance(raw, list) else []:
             if not isinstance(r, dict) or not isinstance(r.get("title"), str) or not r["title"].strip():
                 continue
+            if str(r.get("id") or "").lower() == "codex" or r["title"].strip().lower() == "codex":
+                continue  # Codex is off everywhere (owner, 06.12)
             pct, rs = r.get("pct"), r.get("reset")
             if isinstance(rs, (int, float)) and 0 < rs <= now:  # window already reset: the stored percent is stale
                 pct = rs = None
@@ -12792,7 +12722,9 @@ class Bot:
             return 200, {"ok": True, "restarted": rc == 0}
         pid = body.get("provider")
         if body.get("target") == "group":
-            pid = body.get("engine") if body.get("engine") in LOGIN_ENGINES else "codex"
+            pid = body.get("engine") if body.get("engine") in LOGIN_ENGINES else None
+            if pid is None:  # an old client may still send "codex": say so, never switch the group to another engine silently
+                return 400, {"ok": False, "error": _t("Codex is turned off") if body.get("engine") == "codex" else "provider"}
         preset = MODEL_PRESETS.get(pid)
         if preset is None:
             return 400, {"ok": False, "error": "provider"}
@@ -13028,6 +12960,8 @@ class Bot:
             return 400, {"ok": False, "error": _t("Describe the task")}
         if not os.path.isdir(cwd):
             return 400, {"ok": False, "error": _t("Folder not found")}
+        if engine == "codex":
+            return 400, {"ok": False, "error": _t("Codex is turned off")}
         if engine not in ("claude", "codex"):
             return 400, {"ok": False, "error": _t("Start AGY or Grok from the terminal command shown in the form")}
         if engine == "codex":
