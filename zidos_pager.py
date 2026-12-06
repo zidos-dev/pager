@@ -830,6 +830,8 @@ class Config:
         self.stopfail_queue = os.path.expanduser(get("CC_STOPFAIL_QUEUE", os.path.join(
             home, ".local/state/claude-stopfailure/queue.jsonl")))
         self.rate_file = get("CC_RATE_FILE", os.path.join(home, ".claude/abtop-rate-limits.json"))
+        # quota-hub snapshot: the fallback for a Claude reset time the rate file does not carry
+        self.quota_hub_file = get("CC_QUOTA_HUB_FILE", os.path.join(home, ".cache/hermes/quota-hub/current.json"))
         # other quotas/statuses: rows written by the owner's own script; the refresh command runs at most once per interval
         self.status_file = get("CC_STATUS_FILE", "")
         self.status_refresh = (get("CC_STATUS_REFRESH") or "").strip()
@@ -11319,13 +11321,32 @@ class Bot:
         def pct(x):
             v = x.get("used_percentage") if isinstance(x, dict) else None
             return float(v) if isinstance(v, (int, float)) else None
-        five = d.get("five_hour")
-        rs = five.get("resets_at") if isinstance(five, dict) else 0
+        five, seven = d.get("five_hour"), d.get("seven_day")
         upd = d.get("updated_at")
         upd = upd if isinstance(upd, (int, float)) and upd > 0 else None
-        return {"h5": pct(five), "d7": pct(d.get("seven_day")),
+        hub = None
+
+        def reset(w, name):
+            """resets_at of the rate file; when it is 0, the quota-hub window of the same name (still in the future)."""
+            nonlocal hub
+            rs = w.get("resets_at") if isinstance(w, dict) else 0
+            if isinstance(rs, (int, float)) and rs > now:
+                return rs
+            if not isinstance(w, dict) or w.get("used_percentage") is None:
+                return None
+            if hub is None:
+                hub = read_quota(self.cfg.quota_hub_file) or {}
+            for lane in hub.get("lanes") or []:
+                if isinstance(lane, dict) and lane.get("provider") == "ClaudeCLI" and lane.get("status") == "ok":
+                    for x in lane.get("windows") or []:
+                        r = x.get("reset_at") if isinstance(x, dict) and x.get("name") == name else None
+                        if isinstance(r, (int, float)) and r > now:
+                            return r
+            return None
+        r5, r7 = reset(five, "5h"), reset(seven, "7d")
+        return {"h5": pct(five), "d7": pct(seven),
                 "stale": bool(upd and now - upd > STALE_QUOTA), "updated": upd,
-                "h5_reset": datetime.fromtimestamp(rs).strftime("%H:%M") if isinstance(rs, (int, float)) and rs else None}
+                "h5_reset": fmt_reset(r5, now) if r5 else None, "d7_reset": fmt_reset(r7, now) if r7 else None}
 
     def status_rows(self):
         """-> (validated rows of CC_STATUS_FILE, file mtime or None)."""
@@ -11343,7 +11364,10 @@ class Bot:
             pct, rs = r.get("pct"), r.get("reset")
             if isinstance(rs, (int, float)) and 0 < rs <= now:  # window already reset: the stored percent is stale
                 pct = rs = None
+            at = r.get("at")  # when the adapter's source was read (quota-hub time); the file's mtime when it does not say
+            at = at if isinstance(at, (int, float)) and 0 < at <= now else upd
             rows.append({"id": str(r.get("id") or len(rows))[:40], "title": r["title"].strip()[:60],
+                         "age": max(0, int(now - at)) if at else None,
                          "sub": str(r.get("sub") or "")[:80],
                          "pct": max(0.0, min(100.0, float(pct))) if isinstance(pct, (int, float)) else None,
                          "reset": fmt_reset(rs, now) if isinstance(rs, (int, float)) and rs > 0 else None,

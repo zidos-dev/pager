@@ -32,12 +32,18 @@ FILE_AGE = [float(os.environ.get("QUOTA_FILE_AGE", "240"))]  # age of the status
 def quota_status(refreshed):
     now = time.time()
     if refreshed: FILE_AGE[0] = 240.0
-    return {"claude": dict(R["sessions"]["quota"], updated=now - 30), "can_refresh": True, "refreshed": refreshed, "updated": now - FILE_AGE[0], "min_interval": 300, "pins": list(PINS),
-            "next_at": now + 60 if refreshed else None, "rows": [
-                {"id": "codex", "title": "Codex", "sub": "week", "pct": 41.0, "reset": "Thu 09:00", "hot": False},
-                {"id": "agy-3p", "title": "AGY Claude/GPT", "sub": "5 h", "pct": 88.0, "reset": "23:10", "hot": True},
-                {"id": "agy-gemini", "title": "AGY Gemini", "sub": "pool", "pct": 18.0, "reset": None, "hot": False},
-                {"id": "mem", "title": "Shared memory", "sub": "12 480 notes · indexed 2 min ago", "pct": None, "reset": None, "hot": False}]}
+    real = os.environ.get("QUOTA_DEMO") == "real"  # numbers of the owner's screenshot 06.12, for the before/after pictures
+    rows = [{"id": "codex", "title": "Codex", "sub": "week", "pct": 41.0, "reset": "Thu 09:00", "hot": False},
+            {"id": "agy-3p", "title": "AGY Claude/GPT", "sub": "5 h", "pct": 88.0, "reset": "23:10", "hot": True},
+            {"id": "agy-gemini", "title": "AGY Gemini", "sub": "pool", "pct": 18.0, "reset": None, "hot": False, "age": 1500},
+            {"id": "openrouter", "title": "OpenRouter", "sub": "API balance · $2.25", "pct": None, "reset": None, "hot": False},
+            {"id": "mem", "title": "Shared memory", "sub": "12 480 notes · indexed 2 min ago", "pct": None, "reset": None, "hot": False}]
+    if real:
+        rows[0].update(pct=100.0, hot=True); rows[1].update(sub="week", pct=100.0, reset="08.12 01:38"); rows[2].update(sub="pool", pct=95.8, reset="13:51", hot=True)
+        rows.insert(3, {"id": "grok", "title": "Grok", "sub": "week", "pct": 1.0, "reset": "11.12 11:40", "hot": False})
+    return {"claude": dict(R["sessions"]["quota"], updated=now - 30, d7_reset="13.12 14:00"), "can_refresh": True, "refreshed": refreshed, "updated": now - FILE_AGE[0], "min_interval": 300, "pins": list(PINS),
+            "next_at": now + 60 if refreshed else None, "rows": rows}
+
 
 def read_data():
     with open(DATA) as source:
