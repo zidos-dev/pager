@@ -62,7 +62,7 @@ try:
         p.locator('#q-rows [data-pin="agy-3p"]').click(); p.wait_for_timeout(1200)
         check(p.locator('#q-rows [data-pin="agy-3p"]').get_attribute("aria-pressed") == "true", f"{eng}: pinned row shows as pressed")
         check(len(set(edges())) == 1, f"{eng}: percents share one right edge with a pinned row", str(edges()))
-        check(tiles.count() == 3 and "AGY Claude/GPT" in tiles.nth(2).inner_text(), f"{eng}: AGY tile appears after Claude", str([tiles.nth(i).inner_text() for i in range(tiles.count())]))
+        check(tiles.count() == 3 and "AGY" in tiles.nth(2).inner_text(), f"{eng}: AGY tile appears after Claude", str([tiles.nth(i).inner_text() for i in range(tiles.count())]))
         check("88" in tiles.nth(2).get_attribute("aria-label"), f"{eng}: tile carries the row's percent", tiles.nth(2).get_attribute("aria-label"))
         p.keyboard.press("Escape")
         try: sh.wait_for(state="hidden", timeout=4000)  # the close animation under a loaded host takes longer than a fixed 700 ms

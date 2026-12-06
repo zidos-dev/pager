@@ -125,6 +125,8 @@ class H(http.server.BaseHTTPRequestHandler):
             version = cookie["app_version"].value if "app_version" in cookie else os.environ.get("APP_VERSION", "")
             if version:
                 b += ("<!-- synthetic deployment " + "x" * len(version[:128]) + " -->").encode()
+            if os.environ.get("STAND_LANG") in ("ru", "en"):  # designkit starts a browser without our localStorage; this makes its pages Russian
+                b = b.replace(b"<head>", ('<head><script>try{localStorage.setItem("cc-lang","%s")}catch(e){}</script>' % os.environ["STAND_LANG"]).encode(), 1)
             if q.get("theme", [""])[0] in THEMES:
                 b = b.replace(b"</head>", ("<style>%s</style></head>" % THEMES[q["theme"][0]]).encode())
         self.send_response(200)

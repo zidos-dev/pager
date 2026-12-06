@@ -74,7 +74,6 @@ _RU = {
         "(интерфейс, вид, удобство), потом прогнозы и данные, остальное одной строкой. Без хешей, путей и "
         "названий веток. Если изменений нет, так и скажи одной фразой.\n\n",
     "(no changes)": "(нет изменений)",
-    "\n\n(answered by %s: the Claude quota is used up)": "\n\n(ответил %s: квота Claude исчерпана)",
     "\n\nAnswer briefly; change nothing in the files.": "\n\nОтвечай по-русски, кратко; ничего не меняй в файлах.",
     "\n\n(answered by Claude: the %s quota is used up)": "\n\n(ответил Claude: квота %s исчерпана)",
     "I cannot send the file %s.": "Файл %s отправить не могу.",
