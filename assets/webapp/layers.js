@@ -75,18 +75,43 @@
 
   /* ---------- построение капсулы из #chips ---------- */
   function nativeChips(){var c=$("chips");return c?[].slice.call(c.querySelectorAll(".chip[data-f]")):[];}
-  function items(){return cap?[].slice.call(cap.querySelectorAll(".lf-item")):[];}
+  function allItems(){return cap?[].slice.call(cap.querySelectorAll(".lf-item")):[];}
+  function items(){return allItems().filter(function(i){return !i.classList.contains("lf-gone");});}  // свёрнутые пустые вкладки не участвуют в раскладке и пружине
+  /* пустая вкладка сворачивается шириной и прозрачностью, соседи разъезжаются сами (flex); пока идёт раскладка, подложка следует за целью каждый кадр */
+  var lay=0;
+  function follow(){ if(!lay) return; retarget(true); requestAnimationFrame(follow); }
+  function setGone(b,gone,animate){
+    if(b.classList.contains("lf-gone")===gone) return;
+    if(b._a){b._a.cancel();b._a=null;lay--;}
+    var go=animate&&!rm&&b.animate&&cap.offsetWidth&&!cap.classList.contains("lf-away");
+    var cs, w0, kf;
+    if(gone){
+      w0=b.offsetWidth;
+      if(go){ kf=[{minWidth:w0+"px",maxWidth:w0+"px",paddingLeft:getComputedStyle(b).paddingLeft,paddingRight:getComputedStyle(b).paddingRight,opacity:1},{minWidth:"0px",maxWidth:"0px",paddingLeft:"0px",paddingRight:"0px",opacity:0}]; }
+      else { b.classList.add("lf-gone"); return; }
+    }else{
+      b.classList.remove("lf-gone");
+      if(!go) return;
+      w0=b.offsetWidth; cs=getComputedStyle(b);
+      kf=[{minWidth:"0px",maxWidth:"0px",paddingLeft:"0px",paddingRight:"0px",opacity:0},{minWidth:w0+"px",maxWidth:w0+"px",paddingLeft:cs.paddingLeft,paddingRight:cs.paddingRight,opacity:1}];
+    }
+    b.classList.add("lf-fold");
+    var a=b._a=b.animate(kf,{duration:parseFloat(getComputedStyle(de).getPropertyValue("--m-reveal-t"))||284,easing:"cubic-bezier(.25,.1,.25,1)"});
+    if(!lay++) requestAnimationFrame(follow);
+    var fin=function(){ if(b._a!==a) return; b._a=null; lay--; b.classList.remove("lf-fold"); if(gone) b.classList.add("lf-gone"); a.cancel(); retarget(true); };
+    a.onfinish=fin; a.oncancel=function(){};
+  }
   function build(){
     var ch=nativeChips(); if(!cap) return;
-    var keys=ch.map(function(c){return c.dataset.f;}).join("|"), have=items().map(function(i){return i.dataset.f;}).join("|");
-    if(keys!==have){
-      items().forEach(function(i){i.remove();});
+    var keys=ch.map(function(c){return c.dataset.f;}).join("|"), have=allItems().map(function(i){return i.dataset.f;}).join("|"), fresh=keys!==have;
+    if(fresh){
+      allItems().forEach(function(i){i._a&&i._a.cancel();i._a=null;i.remove();}); lay=0;
       ch.forEach(function(c){
         var b=document.createElement("button"); b.type="button"; b.className="lf-item"; b.dataset.f=c.dataset.f;
         b.innerHTML='<span class="l"><span class="n"></span><span class="t"></span></span>'; cap.appendChild(b);
       });
     }
-    var its=items(), sel=null;
+    var its=allItems(), sel=null;
     ch.forEach(function(c,i){
       var b=its[i], n=c.querySelector(".n"), txt=c.firstChild&&c.firstChild.nodeType===3?c.firstChild.nodeValue:c.textContent;
       var tEl=b.querySelector(".t"), nEl=b.querySelector(".n");
@@ -94,6 +119,7 @@
       var p=c.getAttribute("aria-pressed")==="true";
       var nv=n?n.textContent:""; if(nv==="0"&&!p) nv="";  /* нуль скрыт, кроме выбранной вкладки: лаймовая капсула без числа выглядит пустой (владелец 29.11) */ if(nEl.textContent!==nv) nEl.textContent=nv;
       b.setAttribute("aria-pressed",p?"true":"false"); if(p) sel=b;
+      setGone(b,c.dataset.empty==="1"&&!p,!fresh&&ready);
     });
     cap.classList.toggle("lf-empty",!its.length);
     if(sel) selKey=sel.dataset.f;
@@ -105,8 +131,11 @@
   /* ---------- пружина подложки ---------- */
   function selItem(){var s=null;items().forEach(function(i){if(i.getAttribute("aria-pressed")==="true")s=i;});return s;}
   function paint(){
-    var w=Math.max(0,edge.R.x-edge.L.x);
-    ind.style.translate=edge.L.x.toFixed(2)+"px 0"; ind.style.width=w.toFixed(2)+"px";
+    // подложка не выходит за видимые пункты: пружина может качнуть край за границу капсулы
+    var vis=items(), lo=vis.length?vis[0].offsetLeft:0, hi=vis.length?vis[vis.length-1].offsetLeft+vis[vis.length-1].offsetWidth:0;
+    var pl=vis.length?Math.max(lo,Math.min(hi,edge.L.x)):edge.L.x, pr=vis.length?Math.max(pl,Math.min(hi,edge.R.x)):edge.R.x;
+    var w=pr-pl;
+    ind.style.translate=pl.toFixed(2)+"px 0"; ind.style.width=w.toFixed(2)+"px";
     // цвет текста — у одного пункта, ближайшего к центру подложки: растянутая пружиной подложка накрывает два (M2)
     var its=items(), i, c, d, best=-1, bd=1e9, mid=(edge.L.x+edge.R.x)/2;
     for(i=0;i<its.length;i++){c=its[i].offsetLeft+its[i].offsetWidth/2;d=Math.abs(c-mid);if(d<bd){bd=d;best=i;}}

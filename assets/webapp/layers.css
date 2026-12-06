@@ -94,6 +94,8 @@ html #lab-fcap.lf-empty{opacity:0;pointer-events:none}
 #lab-fcap .lf-item .n:empty{min-height:24px}  /* пустой нуль держит высоту: подписи вкладок на одной линии */
 #lab-fcap .lf-item .n{font-size:20px;line-height:24px;font-variant-numeric:tabular-nums;font-weight:650}
 #lab-fcap .lf-item .t{max-width:100%;font-size:12px;line-height:16px;font-weight:500;white-space:nowrap}
+#lab-fcap .lf-item.lf-gone{display:none}
+#lab-fcap .lf-item.lf-fold{overflow:hidden;flex-shrink:1}
 #lab-fcap .lf-item.lf-on{color:var(--lab-lime-ink)}
 #lab-fcap .lf-item.lf-press:not([aria-pressed="true"]){background:var(--lf-press)}
 #lab-fcap .lf-item:focus-visible{outline:2px solid var(--link);outline-offset:-2px}

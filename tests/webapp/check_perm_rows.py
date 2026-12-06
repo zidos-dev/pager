@@ -49,7 +49,7 @@ def rows_case(lang, theme, engine, shot):
         # «Ждут» filter keeps the group on top too
         page.locator('.chip[data-f="wait"]').evaluate('e=>e.click()')
         check(page.locator("#list .lsec").first.inner_text().strip() == L[lang][0], "wait filter group")
-        page.locator('.chip[data-f="act"]').evaluate('e=>e.click()')
+        page.locator('.chip[data-f="wait"]').evaluate('e=>e.click()')
         if shot:
             page.wait_for_timeout(300)
             page.screenshot(path=str(cp.ROOT / f"permrows-{shot}.png"))

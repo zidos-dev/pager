@@ -997,6 +997,7 @@ const STR = {
   "authMsg": "Your sign-in has expired — close the mini app and open it again from Telegram",
   "gWait": "Waiting",
   "gWork": "Working",
+  "gLimit": "On limit",
   "gArch": "Archive",
   "gActive": "Active",
   "sumWait": "waiting",
@@ -1354,6 +1355,7 @@ const STR = {
   "authMsg": "Вход устарел — закройте и откройте мини-апп заново из Telegram",
   "gWait": "Ждут",
   "gWork": "В работе",
+  "gLimit": "На лимите",
   "gArch": "Архив",
   "gActive": "Активные",
   "sumWait": "ждут",
@@ -1641,14 +1643,17 @@ function api(path, body){
 }
 
 /* ---------- список ---------- */
-const GROUPS = [["wait","gWait"],["work","gWork"],["done","done"],["arch","gArch"]];
+const GROUPS = [["wait","gWait"],["work","gWork"],["limit","gLimit"],["done","done"],["arch","gArch"]];
 const grpOf = s => (s && (s.limited || s.group === "limit")) ? "limit" : (s && s.group);
-const inGroup = (s, g) => g === "arch" ? (s.group === "old" || s.group === "archived") : grpOf(s) === g;
+// сессия с запросом разрешения живёт во «Ждут», даже если сама в работе или на лимите
+const tabOf = s => (s.perm && ["wait","work","limit"].includes(grpOf(s))) ? "wait" : grpOf(s);
+const inGroup = (s, g) => g === "arch" ? (s.group === "old" || s.group === "archived") : tabOf(s) === g;
+const HIDEABLE = ["wait","work","limit"];  // пустая вкладка из этих сворачивается; «Готово» и «Архив» остаются
 const provOf = s => ({claude:"claude", codex:"codex", agy:"agy", gemini:"agy", antigravity:"agy", grok:"grok"}[String((s && s.provider) || "claude").toLowerCase()] || "claude");
 const PROV_TITLES = {claude:"Claude", codex:"Codex", agy:"AGY", grok:"Grok"};
-let query = "", filter = "act", provFilter = "all", limOpen = null, data = null, view = "list", current = null;
-try{ filter = localStorage.getItem("cc-filter") || "act"; }catch(e){}
-if (!["act","wait","work","done","arch"].includes(filter)) filter = filter === "old" ? "arch" : "act";
+let query = "", filter = "", provFilter = "all", limOpen = null, data = null, view = "list", current = null;
+try{ filter = localStorage.getItem("cc-filter") || ""; }catch(e){}
+if (!["wait","work","limit","done","arch"].includes(filter)) filter = filter === "old" ? "arch" : "";  // "" — выбрать по правилу: первая непустая из Ждут → В работе → На лимите, иначе Готово
 
 const nameOf = s => String(s.name || "").replace(/^🗂\s*/, "");
 /* одинаковый ответ не пересоздаёт карточки и фильтры */
@@ -1718,10 +1723,12 @@ function renderList(){
   $("quota").hidden = !qh;
   listHTML($("sum"), parts.join("") || `<span>${t("noSessions")}</span>`);
   if (document.querySelector(".cw.open")) return;  // квота обновляется и при открытом свайпе
-  const chips = [["act",t("gActive"), cnt("wait") + cnt("work") + cnt("limit")]].concat(GROUPS.map(([g,k]) => [g,t(k),S.filter(s => inGroup(s, g)).length]));
-  listHTML($("chips"), chips.map(([k,lbl,n]) => `<button class="chip" type="button" data-f="${k}" aria-pressed="${!query.trim() && k === filter}">${lbl} <span class="n">${n}</span></button>`).join(" "));
+  const chips = GROUPS.map(([g,k]) => [g,t(k),S.filter(s => inGroup(s, g)).length]);
+  const nOf = Object.fromEntries(chips.map(([k,,n]) => [k, n]));
+  if (!filter || (HIDEABLE.includes(filter) && !nOf[filter])) filter = HIDEABLE.find(k => nOf[k]) || "done";  // выбор пользователя в localStorage не трогаем
+  listHTML($("chips"), chips.map(([k,lbl,n]) => `<button class="chip" type="button" data-f="${k}"${HIDEABLE.includes(k) && !n ? ' data-empty="1"' : ""} aria-pressed="${!query.trim() && k === filter}">${lbl} <span class="n">${n}</span></button>`).join(" "));
   const qq = query.trim().toLowerCase();  // поиск идёт по всем группам: название и папка, без учёта регистра
-  let rows = qq ? S.filter(s => (nameOf(s) + " " + (s.cwd || "") + " " + provOf(s)).toLowerCase().includes(qq)) : filter === "act" ? S.filter(s => grpOf(s) === "wait").concat(S.filter(s => grpOf(s) === "work"), S.filter(s => grpOf(s) === "limit")) : S.filter(s => inGroup(s, filter));
+  let rows = qq ? S.filter(s => (nameOf(s) + " " + (s.cwd || "") + " " + provOf(s)).toLowerCase().includes(qq)) : S.filter(s => inGroup(s, filter));
   const archRows = rows.filter(s => !s.native);
   const bulk = !qq && filter === "done" && archRows.length ? `<button class="btn" type="button" id="arch-all" style="width:100%">${t("archAll", {n: archRows.length})}</button>` : "";
   const nWait = S.filter(s => grpOf(s) === "wait" || s.perm).length;
@@ -1741,24 +1748,21 @@ function renderList(){
     const swipe = (s.native || (s.capabilities && s.capabilities.archive === false)) ? "" : `<div class="ca"><button type="button" data-arch="${esc(s.id)}">${act}</button></div>`;
     return `<div class="cw" data-cw="${esc(s.id)}"${swipe ? "" : ' data-noswipe="1"'}>${swipe}<button class="card${s.perm ? " perm" : ""}${lines}${s.id === current ? " cur" : ""}" type="button" data-id="${esc(s.id)}"><span class="sc sc-${s.perm ? "wait" : dc}" aria-hidden="true">${s.perm ? '<svg class="pi"><use href="#i-lock"/></svg>' : `<svg class="si"><use href="#i-${icoSym}"/></svg>`}</span><span class="nm">${esc(nameOf(s))}</span><span class="tm">${pTag}<span>${esc(s.ago)}</span></span>${ds ? `<span class="ds">${esc(ds)}</span>` : ""}${tags.length ? `<span class="tags">${tags.join(" ")}</span>` : ""}</button></div>`;
   };
-  // «Активные» — разделы: сначала разрешения и то, что ждёт вас, затем в работе, внизу свёрнуто «на лимите»
+  // «Ждут»: сначала разрешения, затем остальное; «На лимите» — своя вкладка (раньше — свёрнутый раздел «Активных»)
   let body;
-  const pm = (!qq && (filter === "act" || filter === "wait")) ? rows.filter(s => s.perm) : [];
+  const pm = (!qq && filter === "wait") ? rows.filter(s => s.perm) : [];
   const permSec = pm.length ? `<div class="lsec pri">${t("secPerm", {n: pm.length})}</div>` + pm.map(card).join("") : "";
   if (pm.length) rows = rows.filter(s => !s.perm);
-  if (!qq && (filter === "act" || filter === "wait")){
-    const w = rows.filter(s => grpOf(s) === "wait"), k = filter === "act" ? rows.filter(s => grpOf(s) === "work") : [], lim = filter === "act" ? rows.filter(s => grpOf(s) === "limit") : [];
-    const openLim = limOpen !== null ? limOpen : lim.length <= 3;
-    const limSec = lim.length ? `<button class="lim-tog" type="button" id="lim-tog" aria-expanded="${openLim}"><span>${esc(t("secLimit", {n: lim.length}))}</span><span class="lim-ch">${esc(t(openLim ? "limHide" : "limShow"))}</span></button>` + (openLim ? lim.map(card).join("") : "") : "";
-    body = permSec + (w.length ? `<div class="lsec pri">${t("secWait", {n: w.length})}</div>` + w.map(card).join("") : "") + (k.length ? `<div class="lsec sub">${t("secWork", {n: k.length})}</div>` + k.map(card).join("") : "") + limSec;
+  if (!qq && filter === "wait"){
+    const w = rows.filter(s => grpOf(s) === "wait");
+    body = permSec + (w.length ? `<div class="lsec pri">${t("secWait", {n: w.length})}</div>` + w.map(card).join("") : "");
   } else body = permSec + rows.map(card).join("");
   let main;
-  if (rows.length || pm.length) main = body;
+  // нет ни ждущих, ни работающих, ни на лимите: вместо пустой вкладки — «Ничего не ждёт» и «Новая сессия» над списком «Готово»
+  const quiet = !qq && !HIDEABLE.some(k => nOf[k]), quietBox = `<div class="empty live"><b class="et">${t("emptyAct")}</b><p>${t("emptyHint")}</p><button class="btn" type="button" data-new>${t("newSession")}</button></div>`;
+  if (rows.length || pm.length) main = (quiet && filter === "done" ? quietBox : "") + body;
   else if (qq) main = `<div class="empty">${t("noResults")}</div>`;
-  else if (filter === "act"){
-    const recent = S.filter(s => s.group === "done").sort((a, b) => (b.updated || 0) - (a.updated || 0)).slice(0, 3);
-    main = `<div class="empty live"><b class="et">${t("emptyAct")}</b><p>${t("emptyHint")}</p><button class="btn" type="button" data-new>${t("newSession")}</button></div>` + (recent.length ? `<div class="lsec">${t("done")}</div>` + recent.map(card).join("") : "");
-  } else main = `<div class="empty">${t("emptyHere")}</div>`;
+  else if (filter === "done" && quiet) main = quietBox; else main = `<div class="empty">${t("emptyHere")}</div>`;
   listHTML($("list"), listDown() + bulk + main);
   // активный фильтр — в видимой области, с отступом 12px (без прилипания первого к краю)
   const cb = $("chips"), ac = cb.querySelector('[aria-pressed="true"]');

@@ -183,7 +183,9 @@ def run_case(pw, engine, width, height, theme, lang, offline, datafile):
         box = clamp["wait"]
         check(box and not box["lines"] and box["nm"]["clamp"] == "1" and box["ds"]["clamp"] == "1",
               f"{tag}: crowded wait row is one line + one line (density)", str(box))
-        work = clamp["work"]
+        page.locator('.chip[data-f="work"]').evaluate("e=>e.click()"); page.wait_for_timeout(300)
+        work = page.evaluate(CLAMP)["work"]  # «В работе» — отдельная вкладка (раньше жила в «Активных»)
+        page.locator('.chip[data-f="wait"]').evaluate("e=>e.click()"); page.wait_for_timeout(300)
         check(work and not work["lines"] and work["nm"]["clamp"] == "1" and work["ds"]["clamp"] == "1",
               f"{tag}: work row stays one line", str(work))
         datafile.write_text(json.dumps(base()))
@@ -216,7 +218,7 @@ def run_case(pw, engine, width, height, theme, lang, offline, datafile):
         check(gw and gw[0].startswith(word["perm"]) and any(g.startswith(word["wait"]) for g in gw[1:]),
               f"{tag}: Waiting filter has a Waiting-for-you header after permissions", str(gw))
         shot(page, f"wait-filter-{engine}-{width}x{height}-{theme}-{lang}.png")
-        page.locator('.chip[data-f="act"]').evaluate("e=>e.click()")
+        page.locator('.chip[data-f="wait"]').evaluate("e=>e.click()")
         page.wait_for_timeout(150)
         shot(page, f"list-quiet-{engine}-{width}x{height}-{theme}-{lang}.png")
         badges = page.evaluate("()=>({b:window.__badges||null, rej:window.__rej||0, stub:window.__badgeStub||'', typ:typeof navigator.setAppBadge})")
@@ -233,7 +235,7 @@ def run_case(pw, engine, width, height, theme, lang, offline, datafile):
         body = page.locator("#list").inner_text()
         check(word["empty"] in body, f"{tag}: empty line stays", body[:180])
         ids = page.evaluate("()=>[...document.querySelectorAll('#list .card')].map(c=>c.dataset.id)")
-        check(ids == ["dn0", "dn1", "dn2"], f"{tag}: three newest done sessions", str(ids))
+        check(ids == ["dn0", "dn1", "dn2", "dn3"], f"{tag}: «Готово» lists all done sessions under the quiet box", str(ids))
         btn = page.locator("#list [data-new]")
         check(btn.count() == 1 and btn.inner_text().strip() == word["new"], f"{tag}: New session button", btn.inner_text() if btn.count() else "")
         box = btn.bounding_box() if btn.count() else None

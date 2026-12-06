@@ -21,10 +21,10 @@ BEFORE = Path(os.environ.get("BEFORE_APP_DIR", APP))
 PORT = int(os.environ.get("PORT", "18987"))
 URL = f"http://127.0.0.1:{PORT}"
 BASE = json.loads((ROOT.parent / "stand/demo2.json").read_text())
-KEYS = ("act", "wait", "work", "done", "arch")
+KEYS = ("wait", "work", "done", "arch")  # «На лимите» скрыта: на стенде нет таких сессий
 LABELS = {
-    "en": ["Active", "Waiting", "Working", "Done", "Archive"],
-    "ru": ["Активные", "Ждут", "В работе", "Готово", "Архив"],
+    "en": ["Waiting", "Working", "Done", "Archive"],
+    "ru": ["Ждут", "В работе", "Готово", "Архив"],
 }
 
 
@@ -90,7 +90,7 @@ def ready(page, theme, lang):
     page.goto(URL + "/app/", wait_until="load")
     expect(page.locator("#list .card").first).to_be_visible()
     expect(page.locator("#lab-fcap")).to_be_visible()
-    expect(page.locator("#lab-fcap .lf-item")).to_have_count(5)
+    expect(page.locator("#lab-fcap .lf-item:not(.lf-gone)")).to_have_count(4)
     expect(page.locator("html")).to_have_attribute("lang", lang)
     expect(page.locator("html")).to_have_attribute("data-lab-theme", theme)
     page.wait_for_timeout(400)  # Initial chipbar collapse and numeric reveal.
@@ -189,7 +189,7 @@ def select(page, key, motion, keyboard=False):
               f"{key}: selected label escapes indicator: label={label}, indicator={indicator}")
     expect(item).to_have_class("lf-item lf-on")
     rows = BASE["sessions"]["sessions"]
-    groups = ("wait", "work") if key == "act" else ("old", "archived") if key == "arch" else (key,)
+    groups = ("old", "archived") if key == "arch" else (key,)
     expected = sorted(row["id"] for row in rows if row["group"] in groups)
     actual = sorted(page.locator("#list .card").evaluate_all("es=>es.map(e=>e.dataset.id)"))
     check(actual == expected, f"{key}: filtered cards: {actual}, expected {expected}")
@@ -247,10 +247,10 @@ def main():
                             ready(page, theme, lang)
                             geometry(page, lang, width)
                             # Cross the capsule both ways; archive also covers a zero counter/empty list.
-                            for key in ("arch", "wait", "work", "done", "act"):
+                            for key in ("arch", "wait", "work", "done"):
                                 select(page, key, motion)
                             select(page, "wait", motion, keyboard=True)
-                            select(page, "act", motion)
+                            select(page, "work", motion)
                             if engine == "chromium" and width < 768 and lang == "ru" and motion == "no-preference":
                                 page.screenshot(path=str(ROOT / f"cap-{theme}-{width}.png"))
                             check(not errors, f"page errors: {errors}")
