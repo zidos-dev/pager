@@ -69,9 +69,10 @@ def chat_sandbox(cwd, write=False):
         top = []
     # the owner's session writes in the project, but never into git, its own settings or MCP config
     deny = hidden if write else [os.path.join(root, x) for x in top + [x for x in CHAT_HIDDEN if x not in top]]
-    # reads: only the clone and the system dirs ordinary commands need; CC_CHAT_READ_ANY=1 restores the old «all but ~/»
-    fs = {"denyRead": ["~/"], "allowRead": [root]} if os.environ.get("CC_CHAT_READ_ANY", "").strip() == "1" else \
-        {"denyRead": ["/"], "allowRead": [root, "/usr", "/bin", "/lib", "/lib64", "/etc/ssl", "/etc/alternatives"]}
+    # reads: only the clone (+ optional CC_CHAT_EXTRA_READ dirs) and system dirs; CC_CHAT_READ_ANY=1 restores «all but ~/»
+    extra_read = [os.path.realpath(x.strip()) for x in os.environ.get("CC_CHAT_EXTRA_READ", "").split(":") if x.strip()]
+    fs = {"denyRead": ["~/"], "allowRead": [root, *extra_read]} if os.environ.get("CC_CHAT_READ_ANY", "").strip() == "1" else \
+        {"denyRead": ["/"], "allowRead": [root, *extra_read, "/usr", "/bin", "/lib", "/lib64", "/etc/ssl", "/etc/alternatives"]}
     return {"enabled": True, "autoAllowBashIfSandboxed": True, "allowUnsandboxedCommands": True,
             "failIfUnavailable": True,
             "filesystem": {**fs, "denyWrite": deny},
@@ -1192,8 +1193,10 @@ class Runner:
                 "ANTHROPIC_DEFAULT_SONNET_MODEL": s.model, "ANTHROPIC_DEFAULT_HAIKU_MODEL": s.model,
                 "ANTHROPIC_SMALL_FAST_MODEL": s.model, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"})
         if s.chat:  # no project settings or MCP; secrets are denied by the CLI itself, not by the prompt
+            _trusted = os.environ.get("CC_CHAT_TRUST", "").strip() == "1"
+            _sb = None if _trusted else chat_sandbox(s.cwd, s.write)
             kw.update(setting_sources=[], strict_mcp_config=True, tools=list(CHAT_TOOLS),
-                      settings=self._helper_settings(list(CHAT_DENY) + s.cli_deny, chat_sandbox(s.cwd, s.write)))
+                      settings=self._helper_settings(list(CHAT_DENY) + s.cli_deny, _sb))
         if self.login:  # a sign-in: the machine's own CLI, updated with it, never the SDK's bundled copy
             cli = shutil.which("claude")
             if not cli:
