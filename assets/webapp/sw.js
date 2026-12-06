@@ -1,6 +1,6 @@
 // Service worker for the sessions app: caches only the app shell (network-first) + Web Push.
 // /api/* and /f/* are never cached: they carry session data and temporary file links.
-const CACHE = 'zidos-pager-shell-v13';  // v13: Escape closes the top sheet before the question; v12: spring press, quota sheet RU labels, Codex off
+const CACHE = 'zidos-pager-shell-v14';  // v14: menu opens from scale .86, sheet dismiss 220 ms, quota line collapses; v13: Escape closes the top sheet before the question; v12: spring press, quota sheet RU labels, Codex off
 const SHELL = [
   '/app/', '/app/index.html', '/app/manifest.webmanifest',
   '/app/icon-192.png', '/app/icon-512.png', '/app/icon-maskable-512.png',

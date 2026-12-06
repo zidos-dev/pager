@@ -154,7 +154,9 @@ html[data-view="session"] .fab,html[data-view="sub"] .fab{display:none}
 .kb .squota{padding-bottom:6px}
 .kb #session-screen .compose{padding-bottom:4px}
 /* поле у самого низа: нижний безопасный отступ iPhone несёт только строка квоты под полем; с клавиатурой строки нет — поле прилегает к клавиатуре (владелец 20.10: «поле слишком высоко») */
-html.kb #session-screen .sfoot .squota{display:none}
+#session-screen .sfoot .squota{max-height:48px;overflow:hidden;transition:opacity .2s cubic-bezier(.22,1,.36,1),max-height .2s cubic-bezier(.22,1,.36,1),padding .2s cubic-bezier(.22,1,.36,1)}  /* строка квоты уходит коллапсом 200 мс, а не мгновенно (motion-missing) */
+html.kb #session-screen .sfoot .squota{opacity:0;max-height:0;padding-top:0;padding-bottom:0}
+@media (prefers-reduced-motion:reduce){#session-screen .sfoot .squota{transition:none}}
 #session-screen .compose{position:static;margin-bottom:6px;padding:6px;gap:4px;border-radius:30px;background:var(--glass-cap);-webkit-backdrop-filter:var(--glass-fx);backdrop-filter:var(--glass-fx);box-shadow:var(--shadow)}
 .tobot{position:absolute;right:max(var(--gut),calc((100% - 696px)/2));bottom:100%;margin-bottom:8px;width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:var(--glass-cap);color:var(--ink);-webkit-backdrop-filter:var(--glass-fx);backdrop-filter:var(--glass-fx);box-shadow:var(--shadow)}
 #s-tobot{margin-left:0;margin-right:0}
@@ -617,7 +619,7 @@ textarea.field{min-height:120px;resize:vertical}
 @media (prefers-reduced-motion:reduce){.pm-th{transition:none}}
 </style>
 <link rel="stylesheet" href="/app/layers.css?v=12">
-<link rel="stylesheet" href="/app/menu.css?v=11">
+<link rel="stylesheet" href="/app/menu.css?v=12">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
@@ -1913,6 +1915,19 @@ function spring(from, to, o){
   st.raf = requestAnimationFrame(step);
   return st;
 }
+// закрытие листа по числам Clio: 220 мс, cubic-bezier(.22,1,.36,1); время по часам, а не по кадрам, плюс страховочный таймер
+function bez(x1, y1, x2, y2){ const cx = 3 * x1, bx = 3 * (x2 - x1) - cx, ax = 1 - cx - bx, cy = 3 * y1, by = 3 * (y2 - y1) - cy, ay = 1 - cy - by;
+  return t => { let u = t; for (let i = 0; i < 8; i++){ const e = ((ax * u + bx) * u + cx) * u - t, d = (3 * ax * u + 2 * bx) * u + cx; if (Math.abs(e) < 1e-5 || !d) break; u -= e / d; } return ((ay * u + by) * u + cy) * u; }; }
+const easeDismiss = bez(0.22, 1, 0.36, 1);
+function tween(from, to, o){
+  const dur = o.dur || 220;
+  if (RM){ o.onUpdate(to); queueMicrotask(o.onDone); return {stop(){}}; }
+  const t0 = performance.now(); let alive = true, raf = 0, guard = 0;
+  const end = () => { if (!alive) return; alive = false; cancelAnimationFrame(raf); clearTimeout(guard); o.onUpdate(to); o.onDone(); };
+  const step = t => { if (!alive) return; const k = Math.min(1, (t - t0) / dur); if (k >= 1) return end(); o.onUpdate(from + (to - from) * easeDismiss(k)); raf = requestAnimationFrame(step); };
+  raf = requestAnimationFrame(step); guard = setTimeout(end, dur + 60);
+  return {stop(){ alive = false; cancelAnimationFrame(raf); clearTimeout(guard); }};
+}
 const project = (v, d = 0.99) => (v / 1000) * d / (1 - d);  // куда долетит жест по инерции
 const rubber = (o, dim, c = 0.55) => (o * dim * c) / (dim + c * Math.abs(o));
 function tracker(){ const pts = []; return {
@@ -2771,7 +2786,7 @@ function sheet(id, open, v){
   } else {
     if (el.hidden) return;
     const h = el.offsetHeight, cur = parseFloat((el.style.transform.match(/,([-\d.]+)px/) || [0, 0])[1]) || 0;
-    sheetAnim[id] = spring(cur, h, {v: v || 0, response: 0.24, onUpdate: y => paintSheet(el, y), onDone: () => {
+    sheetAnim[id] = tween(cur, h, {dur: 220, onUpdate: y => paintSheet(el, y), onDone: () => {
       el.hidden = true; el.style.transform = "";
       if (SHEETS.every(x => $(x).hidden)){
         $("shade").hidden = true; $("scrim").classList.remove("on"); $("scrim").style.opacity = "0";

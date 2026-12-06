@@ -366,6 +366,8 @@ def run_defects(pw, eng):
         # 1: Escape in the search field closes only the search (with a question open, then without)
         for sid in (SID_A, "c3e5a7b9"):
             if sid != SID_A:
+                if not p.locator(f'#list .card[data-id="{sid}"]').count():  # the default tab is «Ждут»: this session lives on «В работе»
+                    p.locator(".lf-item[data-f=work]").click(); p.wait_for_timeout(700)
                 p.locator(f'#list .card[data-id="{sid}"]').click()
                 p.wait_for_timeout(700)
             h0 = hash_sid(p)
