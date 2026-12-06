@@ -1058,7 +1058,7 @@
     var ru=/ru/i.test(de.lang||""),cash=r.cash||"",hd=root.querySelector(".lqhead");
     if(hd){
       var meta=hd.querySelector(".lqmeta"),more=hd.querySelector(".lqmore");
-      var mtxt=r.stale?(r.stale+(cash?" · "+cash:"")):(ru?(cash?"Сводка квот MS-A2 · "+cash:"Сводка квот"):(cash?"Quota summary · "+cash:"Quota summary"));
+      var mtxt=r.stale?(r.stale+(cash?" · "+cash:"")):(ru?(cash?"Сводка квот · "+cash:"Сводка квот"):(cash?"Quota summary · "+cash:"Quota summary"));
       if(meta&&meta.textContent!==mtxt)meta.textContent=mtxt;
       var qlbl=ru?"Квоты":"Quotas";
       if(more&&more.dataset.l!==qlbl){more.dataset.l=qlbl;more.innerHTML='<span>'+qlbl+'</span><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';}
