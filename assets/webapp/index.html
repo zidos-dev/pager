@@ -136,7 +136,11 @@ html[data-view="session"] .fab,html[data-view="sub"] .fab{display:none}
 @keyframes msgIn{from{opacity:0;transform:translate3d(0,10px,0)}to{opacity:1;transform:none}}
 .toast{transition:opacity .18s ease,transform .22s cubic-bezier(.2,.9,.25,1)}
 .toast.off{opacity:0;transform:translateY(8px)}
-.btn,.chip,.opt,.subi,.iconbtn,.slash,.clip,.send,.back,.subbtn,.fab{transition:transform .12s ease-out,opacity .12s,box-shadow .12s ease-out}
+.btn,.chip,.opt,.subi,.iconbtn,.slash,.clip,.send,.back,.subbtn,.fab,.card{transition:transform .12s ease-out,opacity .12s,box-shadow .12s ease-out,scale var(--m-press-t,213ms) var(--m-press,ease-out)}
+/* нажатие: тон (ниже) плюс пружинное сжатие; возврат по пружине --m-press (Clio 22/320/.62) */
+.card:active,.chip:active,.opt:active,.btn:active,.subi:active,.slash:active,.clip:active,.back:active,.subbtn:active{scale:.97}
+.iconbtn:active,.send:active,.fab:active{scale:.94}
+@media (prefers-reduced-motion:reduce){.btn,.chip,.opt,.subi,.iconbtn,.slash,.clip,.send,.back,.subbtn,.fab,.card{transition:opacity .12s,box-shadow .12s}.card:active,.chip:active,.opt:active,.btn:active,.subi:active,.slash:active,.clip:active,.back:active,.subbtn:active,.iconbtn:active,.send:active,.fab:active{scale:1}}
 /* нажатие — заливкой тоном, без масштаба (вкус владельца, designkit-owner) */
 .btn:active,.chip:active,.opt:active,.subi:active,.iconbtn:active,.slash:active,.clip:active,.send:active,.subbtn:active,.back:active{box-shadow:inset 0 0 0 999px var(--press)}
 /* залитые кнопки: тон нажатия цветом их же текста — --press (ink) на заливке ink/lime не виден (Fable Н1) */
@@ -256,7 +260,15 @@ html.list-scrolled .lbar{opacity:1}html.list-scrolled .top h1{opacity:0}html.loc
 .qr .qp.hot{font-weight:500}  /* исчерпанное: чёрным и весом, красный только у ошибки (владелец) */
 .mpk .qr .bm{white-space:normal;overflow:visible}
 .qpin,.qpin-x{width:44px;height:44px;border-radius:50%;display:grid;place-items:center}
-.qpin{background:transparent;color:var(--muted);transition:background-color .15s ease-out,color .15s ease-out}
+.qpin{background:transparent;color:var(--muted);transition:background-color .15s ease-out,color .15s ease-out,scale var(--m-press-t,213ms) var(--m-press,ease-out)}
+.qpin:active{scale:.9}
+#q-refresh{position:relative;overflow:hidden}  /* высота и ширина не меняются: меняется только подпись */
+#q-refresh[data-st="busy"]{color:var(--muted)}
+#q-refresh[data-st="busy"]::after{content:"";position:absolute;right:16px;top:50%;width:16px;height:16px;margin-top:-8px;border-radius:50%;border:2px solid color-mix(in srgb,var(--muted) 35%,transparent);border-top-color:var(--ink);animation:qspin .8s linear infinite}
+@keyframes qspin{to{transform:rotate(360deg)}}
+.empty.live .et{display:inline-block;cursor:default;-webkit-user-select:none;user-select:none}
+.top h1{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;transform-origin:0 60%}
+@media (prefers-reduced-motion:reduce){.qpin:active{scale:1}#q-refresh[data-st="busy"]::after{animation:none;border-top-color:var(--muted)}}
 .qpin[aria-pressed="true"]{color:var(--ink)}  /* выбранное: тон и галочка, без чёрного круга */
 .qpin-x{color:var(--muted);opacity:.6}  /* Claude: в шапке всегда, не кнопка */
 #q-refresh{width:100%;margin-top:14px}
@@ -607,7 +619,7 @@ textarea.field{min-height:120px;resize:vertical}
 .note.pm-auto{max-width:100%;text-align:center;overflow-wrap:anywhere}
 @media (prefers-reduced-motion:reduce){.pm-th{transition:none}}
 </style>
-<link rel="stylesheet" href="/app/layers.css?v=11">
+<link rel="stylesheet" href="/app/layers.css?v=12">
 <link rel="stylesheet" href="/app/menu.css?v=11">
 </head>
 <body>
@@ -673,7 +685,7 @@ textarea.field{min-height:120px;resize:vertical}
 <main id="new-screen" class="screen" hidden>
   <div class="navbar" data-nav hidden><button class="back" type="button" data-back><svg width="26" height="26"><use href="#i-back"/></svg><span data-i18n="sessions">Sessions</span></button><span class="nt" data-i18n="newSession">New session</span></div>
   <header class="head"><h2 data-i18n="newSession">New session</h2><div class="state" id="n-intro" data-i18n="newIntro">Describe a task — Claude Code will start a background session.</div></header>
-  <section class="block"><div class="state" style="margin:0" data-i18n="harnessLbl">Harness</div><div class="nharn" id="n-harness" role="radiogroup" aria-label="Harness"><button class="nhb" type="button" role="radio" data-eng="claude" aria-checked="true">Claude</button><button class="nhb" type="button" role="radio" data-eng="codex" aria-checked="false">Codex</button><button class="nhb" type="button" role="radio" data-eng="agy" aria-checked="false">AGY</button><button class="nhb" type="button" role="radio" data-eng="grok" aria-checked="false">Grok</button></div><label for="n-text" class="state" style="display:block;margin:0 0 8px" data-i18n="task">Task</label><textarea class="field" id="n-text" placeholder="For example: check last night's nginx logs and tell me if there were any 5xx" data-i18n-attr="placeholder:taskPh"></textarea><p class="send-hint" id="n-hint"></p>
+  <section class="block"><div class="state" style="margin:0" data-i18n="harnessLbl">Harness</div><div class="nharn" id="n-harness" role="radiogroup" aria-label="Harness"><button class="nhb" type="button" role="radio" data-eng="claude" aria-checked="true">Claude</button><button class="nhb" type="button" role="radio" data-eng="agy" aria-checked="false">AGY</button><button class="nhb" type="button" role="radio" data-eng="grok" aria-checked="false">Grok</button></div><label for="n-text" class="state" style="display:block;margin:0 0 8px" data-i18n="task">Task</label><textarea class="field" id="n-text" placeholder="For example: check last night's nginx logs and tell me if there were any 5xx" data-i18n-attr="placeholder:taskPh"></textarea><p class="send-hint" id="n-hint"></p>
     <div class="natt" id="n-att-row"><button class="clip" type="button" id="n-clip" aria-label="Attach files" data-i18n-attr="aria-label:attachAria"><svg width="22" height="22"><use href="#i-clip"/></svg></button><input type="file" id="n-file" multiple hidden><div id="n-attach" hidden></div></div>
     <div class="state" style="margin-top:12px" data-i18n="folder">Folder</div><div class="dirs" id="n-dirs"></div>
     <div id="n-other" hidden><input class="field" id="n-path" type="text" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" placeholder="~/code/project" aria-label="Folder path" data-i18n-attr="aria-label:pathAria" aria-controls="n-hints"><div id="n-hints" role="listbox" aria-label="Folders" data-i18n-attr="aria-label:folder"></div><div class="state" id="n-nodir" data-i18n="noDir" hidden>No such folder</div></div>
@@ -846,6 +858,9 @@ const STR = {
   "qPin": "Show {n} in the header",
   "qPinCap": "Pin",
   "qFull": "limit used",
+  "qBusy": "Refreshing…",
+  "qDone": "Updated",
+  "eggEmpty": "Quiet. Enjoy it.|Nothing on fire.|Go get some tea.",
   "qAge": "data {a} old",
   "qAlways": "Claude is always in the header",
   "qAlwaysSub": "always in the header",
@@ -1208,6 +1223,9 @@ const STR = {
   "qPin": "Показывать {n} в шапке",
   "qPinCap": "В шапку",
   "qFull": "лимит исчерпан",
+  "qBusy": "Обновляю…",
+  "qDone": "Обновлено",
+  "eggEmpty": "Тихо. Наслаждайтесь.|Ничего не горит.|Самое время для чая.",
   "qAge": "данные {a} назад",
   "qAlways": "Claude всегда в шапке",
   "qAlwaysSub": "всегда в шапке",
@@ -1726,7 +1744,7 @@ function renderList(){
   const waitingN = allS.filter(s => grpOf(s) === "wait" || s.perm).length;
   appBadge(waitingN);
   const qh = bar(t("h5"), q.h5, q.h5_reset ? t("until", {t: q.h5_reset}) : "") + bar(t("d7"), q.d7, "")
-    + (q.pinned || []).map(r => bar(esc(r.title + (r.sub ? " · " + r.sub : "")), r.pct, r.reset ? t("until", {t: r.reset}) : "").replace('class="qbar"', `class="qbar" data-k="p:${esc(r.id)}"`)).join("");
+    + (q.pinned || []).map(r => bar(esc(r.title + (r.sub ? " · " + qSub(r.sub) : "")), r.pct, r.reset ? t("until", {t: r.reset}) : "").replace('class="qbar"', `class="qbar" data-k="p:${esc(r.id)}"`)).join("");
   // плитки квот видны всегда, и при ждущих сессиях (владелец 13.11 01:52, скрин IMG_5735)
   listHTML($("quota"), qh + (qCashNote ? `<span data-cash="${esc(qCashNote)}" hidden></span>` : "") + (q.stale ? `<span></span><span style="grid-column:2/4">${t("staleQuota")}</span>` : ""));
   $("quota").hidden = !qh;
@@ -2750,13 +2768,13 @@ function sheet(id, open, v){
     SHEETS.filter(x => x !== id && !$(x).hidden).forEach(x => sheet(x, false));
     el.hidden = false; sheetBase().forEach(x => x.inert = true); sheetBody(el).scrollTop = 0; $("shade").hidden = false; $("scrim").classList.add("on");
     const h = el.offsetHeight; paintSheet(el, h);
-    sheetAnim[id] = spring(h, 0, {response: 0.34, damping: 0.9, onUpdate: y => paintSheet(el, y), onDone: () => { el.style.transform = ""; }});
+    sheetAnim[id] = spring(h, 0, {response: 0.36, damping: 0.78, onUpdate: y => paintSheet(el, Math.max(0, y)), onDone: () => { el.style.transform = ""; }});
     const h3 = el.querySelector("h3"); if (h3){ h3.id = h3.id || id + "-h"; el.setAttribute("aria-labelledby", h3.id); el.removeAttribute("aria-label"); }
     el.focus({preventScroll: true});
   } else {
     if (el.hidden) return;
     const h = el.offsetHeight, cur = parseFloat((el.style.transform.match(/,([-\d.]+)px/) || [0, 0])[1]) || 0;
-    sheetAnim[id] = spring(cur, h, {v: v || 0, response: 0.3, onUpdate: y => paintSheet(el, y), onDone: () => {
+    sheetAnim[id] = spring(cur, h, {v: v || 0, response: 0.24, onUpdate: y => paintSheet(el, y), onDone: () => {
       el.hidden = true; el.style.transform = "";
       if (SHEETS.every(x => $(x).hidden)){
         $("shade").hidden = true; $("scrim").classList.remove("on"); $("scrim").style.opacity = "0";
@@ -2798,12 +2816,12 @@ function mModels(){  // a known family: the models as chips; the field stays for
 }
 /* движки «вход на сервере»: [как зовётся CLI в заметках, команда входа] */
 const LE = {codex: ["Codex", "codex login"], grok: ["Grok", "grok login"], gemini: ["Antigravity", "agy"]};
-const leV = id => ({n: (LE[id] || LE.codex)[0], cmd: (LE[id] || LE.codex)[1]});
+const leV = id => ({n: (LE[id] || LE.grok)[0], cmd: (LE[id] || LE.grok)[1]});
 let gPick = "";
 function gPaint(){
   const g = mdl.group || {}; $("g-form").hidden = !g.on; if (!g.on) return;
   gPick = gPick || g.engine;
-  const eng = g.engines || [{id: "codex", title: "Codex"}], ttl = Object.fromEntries(eng.map(x => [x.id, x.title]));
+  const eng = g.engines || [{id: "grok", title: "Grok"}], ttl = Object.fromEntries(eng.map(x => [x.id, x.title]));
   $("g-now").textContent = t("modelNow", {n: g.engine in LE ? (ttl[g.engine] || g.engine) + (g.codex_model ? " · " + g.codex_model : "") : t("groupSame")});
   $("g-list").innerHTML = [["sdk", t("groupSame")]].concat(eng.map(x => [x.id, x.title])).map(([id, title]) => `<button class="chip" type="button" role="radio" aria-checked="${id === gPick}" aria-pressed="${id === gPick}" data-g="${id}">${esc(title)}</button>`).join("");
   const codex = gPick in LE;
@@ -2944,6 +2962,10 @@ function syncQuotaCash(q){
     if (data) renderList();
   }
 }
+// подписи строк приходят от адаптера статуса по-английски: в русском интерфейсе переводим известные слова (числа и % не трогаем)
+const SUB_RU = [[/\bindexed (\d+) min ago\b/, "индекс $1 мин назад"], [/\bindexed (\d+) h ago\b/, "индекс $1 ч назад"], [/\bindexed (\d+) d ago\b/, "индекс $1 дн назад"],
+  [/\bnotes\b/, "заметок"], [/\bAPI balance\b/, "баланс API"], [/\bweek\b/, "неделя"], [/\bpool\b/, "пул"], [/(\d+) h\b/, "$1 ч"], [/(\d+) d\b/, "$1 дн"]];
+const qSub = s => LANG === "ru" ? SUB_RU.reduce((a, [re, to]) => a.replace(re, to), String(s || "")) : s;
 function quotaPaint(q){
   syncQuotaCash(q);
   const c = q.claude || {}, rows = [];
@@ -2953,7 +2975,7 @@ function quotaPaint(q){
   if (c.d7 != null) rows.push({title: "Claude", sub: [t("d7"), c.d7_reset ? t("until", {t: c.d7_reset}) : ""].filter(Boolean).join(" · "), pct: c.d7, always: true});
   const pins = q.pins || [];
   (q.rows || []).forEach(r => {
-    let val = r.pct == null ? "" : pct(r.pct), sub = r.sub;
+    let val = r.pct == null ? "" : pct(r.pct), sub = qSub(r.sub);
     const m = r.pct == null && r.id === "openrouter" && String(sub || "").match(/\s*·\s*(\$[\d.,]+)\s*$/);
     if (m){ val = m[1]; sub = sub.slice(0, m.index); }  // баланс — в колонку чисел, как проценты
     rows.push({id: r.id, title: r.title, val, pct: r.pct, hot: r.hot,
@@ -2983,15 +3005,40 @@ document.addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === 
 $("q-rows").addEventListener("click", async e => {
   const b = e.target.closest("[data-pin]"); if (!b || b.disabled) return;
   const on = b.getAttribute("aria-pressed") !== "true", mark = v => { b.setAttribute("aria-pressed", v); b.querySelector("use").setAttribute("href", v ? "#i-check" : "#i-plus"); };
-  b.disabled = true; haptic(); mark(on);  // отклик сразу, не после ответа сервера
+  b.disabled = true; haptic(); mark(on); springPop(b, 0.8);  // отклик сразу, не после ответа сервера
   try{ quotaPaint(await api("quota/pins", {id: b.dataset.pin, on})); loadList(); }
   catch(err){ b.disabled = false; mark(!on); toast(t("qErr")); }
 });
+// «Обновить»: загрузка и успех меняют только подпись и цвет, размеры кнопки те же (min-height и width:100% не трогаем)
+function springPop(el, from, o){ el.style.scale = from; spring(from, 1, Object.assign({response: 0.36, damping: 0.45, onUpdate: x => { el.style.scale = String(x); }, onDone: () => { el.style.scale = ""; }}, o)); }
 $("q-refresh").addEventListener("click", async () => {
-  const b = $("q-refresh"); b.disabled = true;
-  try{ quotaPaint(await api("quota/refresh", {})); }catch(e){ $("q-at").textContent = t("qErr"); }
-  b.disabled = false;
+  const b = $("q-refresh"); if (b.disabled) return;
+  b.disabled = true; b.dataset.st = "busy"; b.textContent = t("qBusy");
+  let ok = true;
+  try{ quotaPaint(await api("quota/refresh", {})); }catch(e){ ok = false; $("q-at").textContent = t("qErr"); }
+  delete b.dataset.st; b.disabled = false;
+  if (ok){ b.textContent = t("qDone"); haptic("ok"); springPop(b, 0.96); setTimeout(() => { b.textContent = t("qRefresh"); }, 1200); }
+  else b.textContent = t("qRefresh");
 });
+// пасхалка 1: пять касаний по заголовку листа «Квоты» за 1,5 с — лист сжимается от нижнего края и пружинит обратно
+(() => { let n = 0, t0 = 0; $("quota-sheet").querySelector("h3").addEventListener("click", () => {
+  const now = Date.now(); n = now - t0 < 1500 ? n + 1 : 1; t0 = now;
+  if (n < 5) return; n = 0; const el = $("quota-sheet"); if (sheetAnim["quota-sheet"]) sheetAnim["quota-sheet"].stop();
+  haptic("ok"); el.style.transformOrigin = "50% 100%";
+  sheetAnim["quota-sheet"] = spring(0.955, 1, {response: 0.5, damping: 0.28, onUpdate: x => { el.style.scale = "1 " + x; }, onDone: () => { el.style.scale = ""; el.style.transformOrigin = ""; }});
+}); })();
+// пасхалка 2: долгое нажатие (0,6 с) на заголовок «Сессии» — заголовок сжимается и пружинит обратно
+(() => { const h = document.querySelector(".top h1"); if (!h) return; let tm = 0;
+  const off = () => clearTimeout(tm);
+  h.addEventListener("pointerdown", () => { off(); tm = setTimeout(() => { haptic("ok"); h.style.scale = "0.86"; spring(0.86, 1, {response: 0.5, damping: 0.25, onUpdate: x => { h.style.scale = String(x); }, onDone: () => { h.style.scale = ""; }}); }, 600); });
+  ["pointerup", "pointerleave", "pointercancel"].forEach(ev => h.addEventListener(ev, off));
+  h.addEventListener("contextmenu", e => e.preventDefault());
+})();
+// пасхалка 3: пустой экран — касание заголовка «Ничего не ждёт» подбрасывает его, а подсказка меняется на шутливую
+document.addEventListener("click", e => { const b = e.target.closest(".empty.live:not(.err) .et"); if (!b) return;
+  const lines = t("eggEmpty").split("|"), p = b.parentElement.querySelector("p"), i = ((+b.dataset.egg || 0) + 1) % (lines.length + 1);
+  b.dataset.egg = i; if (p) p.textContent = i ? lines[i - 1] : t("emptyHint");
+  b.style.translate = "0 -8px"; spring(-8, 0, {response: 0.42, damping: 0.3, onUpdate: y => { b.style.translate = `0 ${y}px`; }, onDone: () => { b.style.translate = ""; }}); haptic(); });
 if (location.hash === "#quota") openQuota();  // deep link for the design gate
 $("p-target").addEventListener("click", e => { const b = e.target.closest("[data-t]"); if (b && b.dataset.t !== pmTarget){ pmTarget = b.dataset.t; pTargetPaint(); pSwap(); } });
 $("p-form").addEventListener("submit", async e => {
@@ -3136,8 +3183,8 @@ SHEETS.forEach(id => {
   el.addEventListener("touchstart", e => { if (sb.scrollTop > 0) return; y0 = e.touches[0].clientY; on = true; dy = 0; tr = tracker(); tr.add(0); if (sheetAnim[id]) sheetAnim[id].stop(); }, {passive: true});
   el.addEventListener("touchmove", e => { if (!on) return; dy = e.touches[0].clientY - y0; if (dy < 0 && sb.scrollTop > 0){ on = false; return; } const y = dy < 0 ? rubber(dy, el.offsetHeight) : dy; tr.add(y); paintSheet(el, y); }, {passive: true});
   el.addEventListener("touchend", () => { if (!on) return; on = false; const v = tr.v(), h = el.offsetHeight, landing = Math.max(0, dy) + project(v);
-    if (landing > h * 0.4 && v > -100) sheet(id, false, v);
-    else sheetAnim[id] = spring(Math.max(0, dy), 0, {v, response: 0.32, damping: 0.9, onUpdate: y => paintSheet(el, y), onDone: () => { el.style.transform = ""; }}); });
+    if ((dy > 72 || v > 900 || landing > h * 0.4) && v > -100) sheet(id, false, v);  // порог Clio: 72 px или 900 px/с
+    else sheetAnim[id] = spring(Math.max(0, dy), 0, {v, response: 0.36, damping: 0.66, onUpdate: y => paintSheet(el, Math.max(0, y)), onDone: () => { el.style.transform = ""; }}); });
 });
 $("shade").addEventListener("click", closeSheets);
 $("s-slash").addEventListener("click", async () => {
@@ -3522,7 +3569,7 @@ applyI18n();
 boot();
 })();
 </script>
-<script src="/app/layers.js?v=11" defer></script>
+<script src="/app/layers.js?v=12" defer></script>
 <script src="/app/menu.js?v=11" defer></script>
 <script src="/app/voice.js?v=11" defer></script>
 </body>
