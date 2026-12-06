@@ -879,6 +879,7 @@
   var pillRO=window.ResizeObserver?new ResizeObserver(placePill):null;
   D.addEventListener("keydown",function(e){
     if(e.key==="Escape"&&e.target.closest&&e.target.closest("#q-row")) return; // Escape в поиске закрывает только поиск
+    if(e.key==="Escape"&&D.getElementById("shade")&&!D.getElementById("shade").hidden) return; // лист поверх (квоты, права): Escape закрывает его, а не вопрос под ним
     if(S.root&&S.own&&S.state==="open"&&S.sheet.contains(e.target)&&e.key==="Enter"&&(e.metaKey||e.ctrlKey)){
       e.preventDefault(); e.stopImmediatePropagation(); sendOwn(); return;
     }
