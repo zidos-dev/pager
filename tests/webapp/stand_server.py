@@ -46,7 +46,12 @@ def quota_status(refreshed):
 
 def read_data():
     with open(DATA) as source:
-        return json.load(source)
+        data = json.load(source)
+    if os.environ.get("STAND_LANG") == "ru":  # the real server answers `ago` through _t(); the fixture is English
+        import re
+        data = json.loads(re.sub(r'"ago": "(\d+) (min|h|d)"', lambda m: '"ago": "%s %s"' % (m.group(1), {"min": "мин", "h": "ч", "d": "дн"}[m.group(2)]),
+                                 json.dumps(data, ensure_ascii=False)).replace('"ago": "now"', '"ago": "сейчас"'))
+    return data
 
 
 def write_data(data):

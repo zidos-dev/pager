@@ -254,7 +254,7 @@ html.list-scrolled .lbar{opacity:1}html.list-scrolled .top h1{opacity:0}html.loc
 .sum{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:4px;color:var(--muted);font-size:14px}
 .sum b{color:var(--ink);font-weight:600}
 .quota{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:6px 10px;align-items:center;margin-top:10px;font-size:13px;color:var(--muted)}
-.qr{display:grid;grid-template-columns:minmax(0,1fr) 56px 44px;align-items:center;gap:0 8px;min-height:52px;padding:4px 4px}
+.qr{display:grid;grid-template-columns:minmax(0,1fr) 56px 44px;align-items:center;gap:0 8px;min-height:52px;padding:4px 0}  /* левая линия — как у заголовка и «Данные на» */
 .qr.g{margin-top:12px}  /* Claude отдельной группой: отступ, не линия и не плашка */
 .qr .qp{font-size:17px;font-weight:400;font-variant-numeric:tabular-nums;white-space:nowrap;text-align:right}
 .qr .qp.hot{font-weight:500}  /* исчерпанное: чёрным и весом, красный только у ошибки (владелец) */
@@ -543,6 +543,7 @@ textarea.field{min-height:120px;resize:vertical}
 .sheet .sx{position:absolute;top:10px;right:10px;width:44px;height:44px;border-radius:50%;display:grid;place-items:center;color:var(--muted)}
 .sheet{position:fixed}
 .sheet h3{padding-right:44px}
+@media (min-width:760px){.sheet{bottom:16px;border-radius:20px;max-height:calc(92dvh - 16px)}}  /* узкая колонка по центру: лист парит, а не обрезан низом окна */
 @media (min-width:1000px){.sheet{left:404px;right:12px;width:auto}}  /* редизайн В: листы — над панелью сессии */
 
 /* — разбор №3 — */
@@ -862,6 +863,8 @@ const STR = {
   "eggEmpty": "Quiet. Enjoy it.|Nothing on fire.|Go get some tea.",
   "qAge": "data {a} old",
   "qAlways": "Claude is always in the header",
+  "qPinOn": "In header",
+  "qPinOff": "Add to header",
   "qAlwaysSub": "always in the header",
   "qPinned": "Pinned",
   "listFailHint": "Check your connection and try again. Your sessions are safe.",
@@ -1076,8 +1079,8 @@ const STR = {
   "toArchive": "Archive",
   "secWait": "Waiting for you · {n}",
   "secWork": "Working · {n}",
-  "emptyAct": "Nothing waiting or running.",
-  "emptyHere": "Nothing here.",
+  "emptyAct": "Nothing waiting or running",
+  "emptyHere": "Nothing here",
   "restored": "Restored from archive",
   "failed": "Something went wrong",
   "stoppedArch": "Stopped and archived",
@@ -1109,7 +1112,7 @@ const STR = {
   "toTelegram": "To Telegram",
   "liveWork": "working…",
   "liveWorkD": "working: {d}",
-  "emptyHist": "No messages yet.",
+  "emptyHist": "No messages yet",
   "copied": "Copied",
   "copyFail": "Could not copy",
   "copyAct": "Copy",
@@ -1161,7 +1164,7 @@ const STR = {
   "agoMin": "{n} min",
   "agoHr": "{n} h",
   "agoDay": "{n} d",
-  "emptySub": "Nothing yet.",
+  "emptySub": "Nothing yet",
   "showAll": "Show all",
   "collapse": "Collapse",
   "cmdsFail": "Couldn't load the command list",
@@ -1227,6 +1230,8 @@ const STR = {
   "eggEmpty": "Тихо. Наслаждайтесь.|Ничего не горит.|Самое время для чая.",
   "qAge": "данные {a} назад",
   "qAlways": "Claude всегда в шапке",
+  "qPinOn": "В шапке",
+  "qPinOff": "В шапку",
   "qAlwaysSub": "всегда в шапке",
   "qPinned": "В шапке",
   "listFailHint": "Проверьте соединение и повторите. Сессии на месте.",
@@ -1441,8 +1446,8 @@ const STR = {
   "toArchive": "В архив",
   "secWait": "Ждут вас · {n}",
   "secWork": "В работе · {n}",
-  "emptyAct": "Ничего не ждёт и не работает.",
-  "emptyHere": "Здесь пусто.",
+  "emptyAct": "Ничего не ждёт и не работает",
+  "emptyHere": "Здесь пусто",
   "restored": "Возвращена из архива",
   "failed": "Не получилось",
   "stoppedArch": "Остановлена и убрана в архив",
@@ -1474,7 +1479,7 @@ const STR = {
   "toTelegram": "В Telegram",
   "liveWork": "работает…",
   "liveWorkD": "работает: {d}",
-  "emptyHist": "Переписки пока нет.",
+  "emptyHist": "Переписки пока нет",
   "copied": "Скопировано",
   "copyFail": "Не удалось скопировать",
   "copyAct": "Копировать",
@@ -1526,7 +1531,7 @@ const STR = {
   "agoMin": "{n} мин",
   "agoHr": "{n} ч",
   "agoDay": "{n} дн",
-  "emptySub": "Пока пусто.",
+  "emptySub": "Пока пусто",
   "showAll": "Показать полностью",
   "collapse": "Свернуть",
   "cmdsFail": "Не загрузился список команд",
@@ -2764,30 +2769,35 @@ $("sub-back").addEventListener("click", () => { curSub = null; pop(); });
 /* команды и экран */
 let cmds = null;
 const SHEETS = ["cmd-sheet", "scr-sheet", "sub-sheet", "act-sheet", "model-sheet", "bots-sheet", "perms-sheet", "quota-sheet"];
-const sheetAnim = {};
+const sheetAnim = {}, sheetClosing = {};  // sheetClosing: идёт закрытие 220 мс, касание его не перехватывает
 SHEETS.forEach(id => { const el = $(id), sb = document.createElement("div"); sb.className = "sb";  // тело листа — свой скроллер под стоящей шапкой
   [...el.children].filter(c => !c.matches(".grab,.sx")).forEach(c => sb.appendChild(c)); el.appendChild(sb); });
 SHEETS.forEach(id => { const el = $(id); el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true"); el.tabIndex = -1; });
 const sheetBase = () => [...document.querySelectorAll("body > main, #fab, #lab-fcap")];  // фон под листом: экраны и плавающие слои, не сами листы
 let sheetOpener = null;
 const sheetBody = el => el.querySelector(":scope > .sb");
-function paintSheet(el, y){ const h = el.offsetHeight || 1; el.style.transform = y ? `translate3d(0,${y}px,0)` : ""; $("scrim").style.opacity = String(Math.max(0, 1 - y / h).toFixed(3)); }
+const sheetH = el => el.offsetHeight + (parseFloat(getComputedStyle(el).bottom) || 0);  // с отступом снизу: уезжает за край целиком
+function paintSheet(el, y){ const h = sheetH(el) || 1; el.style.transform = y ? `translate3d(0,${y}px,0)` : ""; $("scrim").style.opacity = String(Math.max(0, 1 - y / h).toFixed(3)); }
 function sheet(id, open, v){
   const el = $(id);
+  if (open && !el.hidden && !sheetClosing[id]) return;  // уже открыт: перерисовка за экран дала бы моргание
   if (sheetAnim[id]) sheetAnim[id].stop();
+  el.style.scale = ""; el.style.transformOrigin = "";  // пасхалка «Квот», прерванная на середине
+  sheetClosing[id] = false;
   if (open){
     if (SHEETS.every(x => $(x).hidden)){ const a = document.activeElement; sheetOpener = a && a !== document.body ? a : null; }  // лист поверх листа помнит первого вызвавшего
     SHEETS.filter(x => x !== id && !$(x).hidden).forEach(x => sheet(x, false));
     el.hidden = false; sheetBase().forEach(x => x.inert = true); sheetBody(el).scrollTop = 0; $("shade").hidden = false; $("scrim").classList.add("on");
-    const h = el.offsetHeight; paintSheet(el, h);
+    const h = sheetH(el); paintSheet(el, h);
     sheetAnim[id] = spring(h, 0, {response: 0.36, damping: 0.78, onUpdate: y => paintSheet(el, Math.max(0, y)), onDone: () => { el.style.transform = ""; }});
     const h3 = el.querySelector("h3"); if (h3){ h3.id = h3.id || id + "-h"; el.setAttribute("aria-labelledby", h3.id); el.removeAttribute("aria-label"); }
     el.focus({preventScroll: true});
   } else {
     if (el.hidden) return;
-    const h = el.offsetHeight, cur = parseFloat((el.style.transform.match(/,([-\d.]+)px/) || [0, 0])[1]) || 0;
+    const h = sheetH(el), cur = parseFloat((el.style.transform.match(/,([-\d.]+)px/) || [0, 0])[1]) || 0;
+    sheetClosing[id] = true;
     sheetAnim[id] = tween(cur, h, {dur: 220, onUpdate: y => paintSheet(el, y), onDone: () => {
-      el.hidden = true; el.style.transform = "";
+      sheetClosing[id] = false; el.hidden = true; el.style.transform = "";
       if (SHEETS.every(x => $(x).hidden)){
         $("shade").hidden = true; $("scrim").classList.remove("on"); $("scrim").style.opacity = "0";
         sheetBase().forEach(x => x.inert = false);
@@ -2990,13 +3000,13 @@ function quotaPaint(q){
     let val = r.pct == null ? "" : pct(r.pct), sub = qSub(r.sub);
     const m = r.pct == null && r.id === "openrouter" && String(sub || "").match(/\s*·\s*(\$[\d.,]+)\s*$/);
     if (m){ val = m[1]; sub = sub.slice(0, m.index); }  // баланс — в колонку чисел, как проценты
-    rows.push({id: r.id, title: r.title, val, pct: r.pct, hot: r.hot,
+    rows.push({id: r.id, title: LANG === "ru" && r.title === "Shared memory" ? "Общая память" : r.title, val, pct: r.pct, hot: r.hot,
       sub: [sub, r.pct != null && r.pct >= 100 ? t("qFull") : "", r.reset ? t("until", {t: r.reset}) : "", r.age != null && r.age > 600 ? t("qAge", {a: ago(r.age)}) : ""].filter(Boolean).join(" · ")});
   });
   // «галочка» выносит строку плиткой в шапку рядом с Claude (только строки с процентом); Claude там всегда
   const pin = r => r.always ? `<span class="qpin-x" role="img" aria-label="${esc(t("qAlways"))}"><svg width="20" height="20" aria-hidden="true"><use href="#i-check"/></svg></span>`
     : r.id == null || r.pct == null ? `<span class="qpin-x"></span>`
-    : `<button class="iconbtn qpin" type="button" data-pin="${esc(r.id)}" aria-pressed="${pins.includes(r.id)}" aria-label="${esc(t("qPin", {n: r.title + (r.sub ? " " + r.sub : "")}))}"><svg width="20" height="20" aria-hidden="true"><use href="#i-${pins.includes(r.id) ? "check" : "plus"}"/></svg></button>`;
+    : `<button class="iconbtn qpin" type="button" data-pin="${esc(r.id)}" aria-pressed="${pins.includes(r.id)}" title="${esc(t(pins.includes(r.id) ? "qPinOn" : "qPinOff"))}" aria-label="${esc(t("qPin", {n: r.title + (r.sub ? " " + r.sub : "")}))}"><svg width="20" height="20" aria-hidden="true"><use href="#i-${pins.includes(r.id) ? "check" : "plus"}"/></svg></button>`;
   listHTML($("q-rows"), rows.map((r, i) => `<div class="qr${i && !r.always && rows[i - 1].always ? " g" : ""}"><span><span class="bn">${esc(r.title)}</span>${r.sub ? `<span class="bm">${esc(r.sub)}</span>` : ""}</span><span class="qp${r.hot || r.pct >= 85 ? " hot" : ""}">${esc(r.val != null ? r.val : pct(r.pct))}</span>${pin(r)}</div>`).join(""));
   const upd = q.updated || c.updated || 0;  // the oldest shown data: the status file's mtime, Claude's time only without rows
   $("q-at").textContent = !rows.length ? t("qEmpty") : q.next_at && q.next_at > Date.now() / 1000 && upd ? t("qNext", {t: hm(upd), n: hm(q.next_at)}) : upd ? t("qAt", {t: hm(upd)}) : "";
@@ -3016,9 +3026,11 @@ document.addEventListener("click", e => { if (e.target.closest("#lab-q, #quota")
 document.addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === " ") && e.target.closest && e.target.closest("#lab-q")){ e.preventDefault(); openQuota(); } });
 $("q-rows").addEventListener("click", async e => {
   const b = e.target.closest("[data-pin]"); if (!b || b.disabled) return;
-  const on = b.getAttribute("aria-pressed") !== "true", mark = v => { b.setAttribute("aria-pressed", v); b.querySelector("use").setAttribute("href", v ? "#i-check" : "#i-plus"); };
+  const on = b.getAttribute("aria-pressed") !== "true", mark = v => { b.setAttribute("aria-pressed", v); b.title = t(v ? "qPinOn" : "qPinOff"); b.querySelector("use").setAttribute("href", v ? "#i-check" : "#i-plus"); };
   b.disabled = true; haptic(); mark(on); springPop(b, 0.8);  // отклик сразу, не после ответа сервера
-  try{ quotaPaint(await api("quota/pins", {id: b.dataset.pin, on})); loadList(); }
+  const had = document.activeElement === b, pid = b.dataset.pin;
+  try{ quotaPaint(await api("quota/pins", {id: pid, on})); loadList();
+    if (had) { const nb = $("q-rows").querySelector(`[data-pin="${CSS.escape(pid)}"]`); if (nb) nb.focus({preventScroll: true}); } }  // строки перерисованы: фокус на ту же кнопку
   catch(err){ b.disabled = false; mark(!on); toast(t("qErr")); }
 });
 // «Обновить»: загрузка и успех меняют только подпись и цвет, размеры кнопки те же (min-height и width:100% не трогаем)
@@ -3040,17 +3052,18 @@ $("q-refresh").addEventListener("click", async () => {
   sheetAnim["quota-sheet"] = spring(0.955, 1, {response: 0.5, damping: 0.28, onUpdate: x => { el.style.scale = "1 " + x; }, onDone: () => { el.style.scale = ""; el.style.transformOrigin = ""; }});
 }); })();
 // пасхалка 2: долгое нажатие (0,6 с) на заголовок «Сессии» — заголовок сжимается и пружинит обратно
-(() => { const h = document.querySelector(".top h1"); if (!h) return; let tm = 0;
+(() => { const h = document.querySelector(".top h1"); if (!h) return; let tm = 0, sp = null;
   const off = () => clearTimeout(tm);
-  h.addEventListener("pointerdown", () => { off(); tm = setTimeout(() => { haptic("ok"); h.style.scale = "0.86"; spring(0.86, 1, {response: 0.5, damping: 0.25, onUpdate: x => { h.style.scale = String(x); }, onDone: () => { h.style.scale = ""; }}); }, 600); });
+  h.addEventListener("pointerdown", () => { off(); tm = setTimeout(() => { haptic("ok"); h.style.scale = "0.86"; if (sp) sp.stop(); sp = spring(0.86, 1, {response: 0.5, damping: 0.25, onUpdate: x => { h.style.scale = String(x); }, onDone: () => { h.style.scale = ""; }}); }, 600); });
   ["pointerup", "pointerleave", "pointercancel"].forEach(ev => h.addEventListener(ev, off));
   h.addEventListener("contextmenu", e => e.preventDefault());
 })();
 // пасхалка 3: пустой экран — касание заголовка «Ничего не ждёт» подбрасывает его, а подсказка меняется на шутливую
+let eggSp = null;
 document.addEventListener("click", e => { const b = e.target.closest(".empty.live:not(.err) .et"); if (!b) return;
   const lines = t("eggEmpty").split("|"), p = b.parentElement.querySelector("p"), i = ((+b.dataset.egg || 0) + 1) % (lines.length + 1);
   b.dataset.egg = i; if (p) p.textContent = i ? lines[i - 1] : t("emptyHint");
-  b.style.translate = "0 -8px"; spring(-8, 0, {response: 0.42, damping: 0.3, onUpdate: y => { b.style.translate = `0 ${y}px`; }, onDone: () => { b.style.translate = ""; }}); haptic(); });
+  b.style.translate = "0 -8px"; if (eggSp) eggSp.stop(); eggSp = spring(-8, 0, {response: 0.42, damping: 0.3, onUpdate: y => { b.style.translate = `0 ${y}px`; }, onDone: () => { b.style.translate = ""; }}); haptic(); });
 if (location.hash === "#quota") openQuota();  // deep link for the design gate
 $("p-target").addEventListener("click", e => { const b = e.target.closest("[data-t]"); if (b && b.dataset.t !== pmTarget){ pmTarget = b.dataset.t; pTargetPaint(); pSwap(); } });
 $("p-form").addEventListener("submit", async e => {
@@ -3192,11 +3205,12 @@ document.querySelectorAll("[data-close-sheet]").forEach(b => b.addEventListener(
 SHEETS.forEach(id => {
   const el = $(id); let y0 = 0, on = false, dy = 0, tr = null;
   const sb = sheetBody(el);
-  el.addEventListener("touchstart", e => { if (sb.scrollTop > 0) return; y0 = e.touches[0].clientY; on = true; dy = 0; tr = tracker(); tr.add(0); if (sheetAnim[id]) sheetAnim[id].stop(); }, {passive: true});
+  el.addEventListener("touchstart", e => { if (sb.scrollTop > 0 || sheetClosing[id]) return; y0 = e.touches[0].clientY; on = true; dy = 0; tr = tracker(); tr.add(0); if (sheetAnim[id]) sheetAnim[id].stop(); }, {passive: true});
   el.addEventListener("touchmove", e => { if (!on) return; dy = e.touches[0].clientY - y0; if (dy < 0 && sb.scrollTop > 0){ on = false; return; } const y = dy < 0 ? rubber(dy, el.offsetHeight) : dy; tr.add(y); paintSheet(el, y); }, {passive: true});
-  el.addEventListener("touchend", () => { if (!on) return; on = false; const v = tr.v(), h = el.offsetHeight, landing = Math.max(0, dy) + project(v);
+  const release = () => { if (!on) return; on = false; const v = tr.v(), h = sheetH(el), landing = Math.max(0, dy) + project(v);
     if ((dy > 72 || v > 900 || landing > h * 0.4) && v > -100) sheet(id, false, v);  // порог Clio: 72 px или 900 px/с
-    else sheetAnim[id] = spring(Math.max(0, dy), 0, {v, response: 0.36, damping: 0.66, onUpdate: y => paintSheet(el, Math.max(0, y)), onDone: () => { el.style.transform = ""; }}); });
+    else sheetAnim[id] = spring(Math.max(0, dy), 0, {v, response: 0.36, damping: 0.66, onUpdate: y => paintSheet(el, Math.max(0, y)), onDone: () => { el.style.transform = ""; }}); };
+  el.addEventListener("touchend", release); el.addEventListener("touchcancel", release);
 });
 $("shade").addEventListener("click", closeSheets);
 $("s-slash").addEventListener("click", async () => {
@@ -3510,9 +3524,15 @@ async function checkAppVersion(initial = false){
     const lengths = await Promise.all(APP_FILES.map(file => trackBackgroundRequest((async () => {
       try{
         // сервер бота отвечает только на GET (HEAD → 501), поэтому версия — длина тела по GET
-        const response = await fetch("/app/" + file, {cache:"no-store", signal:controller.signal});
+        // URL как в DOM (с ?v=): без него прокси отдаёт копию на 4 ч
+        const node = document.querySelector('[href^="/app/' + file + '"],[src^="/app/' + file + '"]');
+        const response = await fetch(node ? (node.getAttribute("href") || node.getAttribute("src")) : "/app/" + file, {cache:"no-store", signal:controller.signal});
         if (!response.ok) return null;
-        return (await response.arrayBuffer()).byteLength;
+        const buf = await response.arrayBuffer();
+        if (file !== "index.html") return buf.byteLength;
+        // ссылки ?v= в самой оболочке меняются с файлами, длина тела при этом та же
+        const refs = new TextDecoder().decode(buf).match(/\.(?:js|css)\?v=\d+/g) || [];
+        return buf.byteLength + refs.reduce((n, r) => n + Number(r.split("=")[1]), 0);
       }catch(e){ return null; }
     })())));
     if (appReloading || lengths.some(length => length === null)) return;

@@ -24,13 +24,13 @@ BASE_WAIT = {(393, 659): 4, (390, 844): 6}
 L = {
     "ru": {
         "perm": "Нужно разрешение", "wait": "Ждут вас", "work": "В работе",
-        "empty": "Ничего не ждёт и не работает.", "new": "Новая сессия",
+        "empty": "Ничего не ждёт и не работает", "new": "Новая сессия",
         "off": "Нет связи · данные на", "fail": "Не удалось загрузить сессии",
         "h5": "5 ч", "d7": "7 дн",
     },
     "en": {
         "perm": "Needs permission", "wait": "Waiting for you", "work": "Working",
-        "empty": "Nothing waiting or running.", "new": "New session",
+        "empty": "Nothing waiting or running", "new": "New session",
         "off": "Offline · data from", "fail": "Couldn't load sessions",
         "h5": "5 h", "d7": "7 d",
     },

@@ -5055,9 +5055,15 @@ LOGIN_ENGINES = {
 }
 
 
-def bots_engine(env):
+_CODEX_WARNED = set()
+
+
+def bots_engine(env, who="group"):
     """The login engine a bot env names, else «sdk»."""
     eng = (env.get("CC_RESPONDER_ENGINE") or "").strip().lower()
+    if eng == "codex" and who not in _CODEX_WARNED:  # Codex is off: the switch to sdk must not be silent (once per bot/group)
+        _CODEX_WARNED.add(who)
+        log("warning: engine codex is turned off, %s answers through sdk instead; set another engine in its settings" % who)
     return eng if eng in LOGIN_ENGINES else "sdk"
 
 
@@ -5540,7 +5546,7 @@ def bots_get(cfg, slug):
         persona = {}
     keys = env_read(cdir + "/keys.env")
     cwd = env.get("CC_RESPONDER_CWD", "")
-    engine = bots_engine(env)
+    engine = bots_engine(env, "bot " + slug)
     return {"slug": slug, "username": slug, "name": env.get("CC_RESPONDER_NAME", ""), "chat": chat,
             "chat_title": str(groups.get(str(chat)) or chat) if chat is not None else "",  # an unnamed group shows its id
             "groups": [{"id": int(k), "title": str(v)} for k, v in groups.items() if re.fullmatch(r"-?\d+", k)],
@@ -5812,7 +5818,7 @@ def bots_problem(cdir, error, started):
     parts = [error] if error else []
     if not started:
         parts.append("services did not start: run python3 setup.py again")
-    elif (bots_engine(read_env_file(cdir + "/env")) == "sdk"
+    elif (bots_engine(read_env_file(cdir + "/env"), "bot " + os.path.basename(cdir)) == "sdk"
           and not os.path.exists(BOTS_REPO + "/.venv-sdk/bin/python")):
         parts.append("SDK runner is not installed: run python3 setup.py again and choose a model")
     return "; ".join(parts)
@@ -5834,7 +5840,7 @@ def bots_model(cfg, slug, body, env_up, sdk_up, keys_up):
     """Provider / model / key of one bot, checked like api_model_save: the key is stored only after model_check == ok."""
     cdir = bots_dirs(cfg, slug)[0]
     sdk = read_env_file(cdir + "/sdk.env")
-    cur = bots_provider(sdk, bots_engine(read_env_file(cdir + "/env")))
+    cur = bots_provider(sdk, bots_engine(read_env_file(cdir + "/env"), "bot " + os.path.basename(cdir)))
     pid = str(body.get("provider") or cur or "")
     preset = MODEL_PRESETS.get(pid)
     if preset is None:
@@ -5889,7 +5895,7 @@ def bots_persona(cfg, body):
     env, sdk = read_env_file(cdir + "/env"), read_env_file(cdir + "/sdk.env")
     if not env:
         return {"ok": False, "error": "missing"}
-    if bots_engine(env) != "sdk":
+    if bots_engine(env, "bot " + os.path.basename(cdir)) != "sdk":
         return {"ok": False, "error": "persona_codex"}
     about = str(body.get("about") or "").strip()
     key = env_read(cdir + "/keys.env").get(sdk.get("CC_SDK_KEY_VAR") or "ANTHROPIC_API_KEY", "")
@@ -11305,13 +11311,18 @@ class Bot:
                 break
         return rows, upd
 
-    def quota_pins(self):
+    def quota_pins(self, raw=False):
+        """Pinned row ids. Unless raw: only ids of rows that exist now (a dead pin, e.g. the removed Codex row, takes no slot); the file is left alone."""
         try:
             with open(quota_pins_path(self.cfg), encoding="utf-8") as f:
                 pins = json.load(f).get("pins")
         except (OSError, ValueError, AttributeError):
             return []
-        return [str(x)[:40] for x in pins][:8] if isinstance(pins, list) else []
+        pins = [str(x)[:40] for x in pins] if isinstance(pins, list) else []
+        if not raw:
+            live = {r["id"] for r in self.status_rows()[0]}
+            pins = [x for x in pins if x in live]
+        return pins[:8]
 
     def quota_pinned(self):
         """Rows pinned to the header tiles next to Claude (only rows with a percent)."""
@@ -11337,7 +11348,7 @@ class Bot:
         if not isinstance(rid, str) or not rid.strip():
             return 400, {"error": "id"}
         rid = rid[:40]
-        pins = [x for x in self.quota_pins() if x != rid]
+        pins = [x for x in self.quota_pins(raw=True) if x != rid]
         if body.get("on"):
             pins.append(rid)
         perms_write(quota_pins_path(self.cfg), {"pins": pins[-8:]})
@@ -13817,7 +13828,12 @@ def version_assets(html, root):
         except OSError:
             return m.group(0)
         return m.group(1) + m.group(2) + b"?v=%d\"" % v
-    return _ASSET_REF.sub(ver, html)
+    html = _ASSET_REF.sub(ver, html)
+    try:  # the service worker script sits behind the same proxy cache: register it by version too
+        sw = b'"/app/sw.js?v=%d"' % int(os.path.getmtime(os.path.join(root, "sw.js")))
+    except OSError:
+        return html
+    return html.replace(b'"/app/sw.js"', sw)
 
 
 class WebServer:
@@ -13838,7 +13854,7 @@ class WebServer:
         """CSP for HTML: sha256 hashes of inline <script> (cached by file mtime and size)."""
         try:
             st = os.stat(path)
-            key = (st.st_mtime, st.st_size)
+            key = (st.st_mtime, st.st_size, hash(data))  # data is versioned on the fly, the file alone is not the key
         except OSError:
             key = None
         hit = self._csp_cache.get(path)
