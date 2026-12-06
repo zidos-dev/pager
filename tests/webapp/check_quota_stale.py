@@ -52,7 +52,7 @@ try:
                 check(n == 0, f"{eng}: B fresh rows -> no POST on open", str(n))
                 txt = p.locator("#q-at").inner_text()
                 check(hm(t0 - 100) in txt or hm(t0 - 101) in txt, f"{eng}: A label is the file time (100 s) although Claude is 30 s old", txt)
-            check(p.locator("#q-rows .qr").count() == 6, f"{eng}: rows still shown", str(p.locator("#q-rows .qr").count()))
+            check(p.locator("#q-rows .qr").count() == 7, f"{eng}: rows still shown", str(p.locator("#q-rows .qr").count()))
             check(not errs, f"{eng}: no page errors", str(errs))
             b.close()
         finally:

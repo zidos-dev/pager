@@ -31,9 +31,17 @@ try:
         sh = p.locator("#quota-sheet")
         check(sh.is_visible(), f"{eng}: tap on the tiles opens the sheet")
         rows = p.locator("#q-rows .qr")
-        check(rows.count() == 6, f"{eng}: Claude 5 h + 7 d + 4 status rows", str(rows.count()))
+        check(rows.count() == 7, f"{eng}: Claude 5 h + 7 d + 5 status rows", str(rows.count()))
         check("34 %" in rows.nth(0).inner_text(), f"{eng}: first row is Claude 5 h", rows.nth(0).inner_text())
         check(p.locator("#q-rows .qp.hot").count() == 1, f"{eng}: only the hot row is marked")
+        # Claude: дата сброса 7 дн и «всегда в шапке» вместо пустого места; возраст данных AGY (>10 мин); баланс в колонке чисел; без красного
+        r2 = rows.nth(1).inner_text(); check("13.12 14:00" in r2, f"{eng}: Claude 7 d shows its reset date", r2)
+        check(p.locator("#q-rows .qr").nth(1).locator(".qpin-x[role=img]").count() == 1 and p.locator("#q-rows button.qpin").evaluate_all("b => b.every(x => !x.closest('.qr').querySelector('[role=img]'))"), f"{eng}: Claude has the always-in-header mark, no button")
+        ag = p.locator('#q-rows .qr', has_text="AGY Gemini").inner_text(); check("25 мин назад" in ag, f"{eng}: AGY row shows the age of its data", ag)
+        check("25 мин" not in p.locator('#q-rows .qr', has_text="Codex").inner_text(), f"{eng}: a row without age shows none")
+        orr = p.locator('#q-rows .qr', has_text="OpenRouter"); check("$2.25" in orr.locator(".qp").inner_text(), f"{eng}: OpenRouter balance sits in the number column", orr.inner_text())
+        hotc = p.evaluate("(()=>{const e=document.querySelector('#q-rows .qp.hot');const c=getComputedStyle(e).color,i=getComputedStyle(document.querySelector('#q-rows .bn')).color;return [c,i]})()")
+        check(hotc[0] == hotc[1], f"{eng}: the exhausted number is ink, not red", str(hotc))
         btn = p.locator("#q-refresh").bounding_box()
         check(btn and btn["y"] + btn["height"] <= 659 and btn["height"] >= 44, f"{eng}: refresh button fits and is a 44 px target", str(btn))
         p.click("#q-refresh"); p.wait_for_timeout(700)
@@ -41,7 +49,7 @@ try:
         check("обновить можно" in p.locator("#q-at").inner_text(), f"{eng}: shows when the next refresh is possible", p.locator("#q-at").inner_text())
         edges = lambda: p.evaluate("[...document.querySelectorAll('#q-rows .qp')].filter(e=>e.textContent).map(e=>Math.round(e.getBoundingClientRect().right))")
         check(len(set(edges())) == 1, f"{eng}: percents share one right edge", str(edges()))
-        # «+» у строки выносит её плиткой в шапку; у Claude и строки без процента кнопки нет
+        # «+» у строки выносит её плиткой в шапку; у Claude (отметка «всегда в шапке») и строки без процента кнопки нет
         pins = p.locator("#q-rows .qpin")
         check(pins.count() == 3, f"{eng}: pin buttons only on provider rows with a percent", str(pins.count()))
         pb = pins.first.bounding_box()

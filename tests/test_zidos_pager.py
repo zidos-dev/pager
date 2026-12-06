@@ -3355,6 +3355,37 @@ class WebApiTests(unittest.TestCase):
         e.bot.run = run
         return calls
 
+    def test_quota_claude_reset_falls_back_to_quota_hub(self):
+        e = self.e
+        e.cfg.rate_file = os.path.join(e.tmp.name, "rate.json")
+        e.cfg.quota_hub_file = os.path.join(e.tmp.name, "hub.json")
+        with open(e.cfg.rate_file, "w") as f:
+            json.dump({"updated_at": BASE, "seven_day": {"used_percentage": 8.0, "resets_at": 0}}, f)
+        with open(e.cfg.quota_hub_file, "w") as f:
+            json.dump({"lanes": [{"provider": "ClaudeCLI", "status": "ok", "windows": [{"name": "7d", "reset_at": BASE + 6 * 86400}]}]}, f)
+        from datetime import datetime
+        q = self.w.req("GET", "/api/quota")[1]["claude"]
+        self.assertEqual(q["d7"], 8.0)
+        self.assertEqual(q["d7_reset"], datetime.fromtimestamp(BASE + 6 * 86400).strftime("%d.%m %H:%M"))
+        self.assertIsNone(q["h5_reset"])
+        with open(e.cfg.rate_file, "w") as f:  # the rate file's own date wins
+            json.dump({"updated_at": BASE, "seven_day": {"used_percentage": 8.0, "resets_at": BASE + 2 * 86400}}, f)
+        self.assertEqual(self.w.req("GET", "/api/quota")[1]["claude"]["d7_reset"], datetime.fromtimestamp(BASE + 2 * 86400).strftime("%d.%m %H:%M"))
+        with open(e.cfg.quota_hub_file, "w") as f:  # a stale hub lane and a missing hub never invent a date
+            json.dump({"lanes": [{"provider": "ClaudeCLI", "status": "stale", "windows": [{"name": "7d", "reset_at": BASE + 6 * 86400}]}]}, f)
+        with open(e.cfg.rate_file, "w") as f:
+            json.dump({"updated_at": BASE, "seven_day": {"used_percentage": 8.0, "resets_at": 0}}, f)
+        self.assertIsNone(self.w.req("GET", "/api/quota")[1]["claude"]["d7_reset"])
+
+    def test_status_rows_carry_the_age_of_their_data(self):
+        self._status_env()
+        e = self.e
+        with open(e.cfg.status_file, "w") as f:
+            json.dump([{"id": "a", "title": "A", "pct": 5, "at": BASE - 1800}, {"id": "b", "title": "B", "pct": 5}], f)
+        os.utime(e.cfg.status_file, (BASE - 60, BASE - 60))
+        rows = self.w.req("GET", "/api/quota")[1]["rows"]
+        self.assertEqual([r["age"] for r in rows], [1800, 60])
+
     def test_quota_refresh_runs_command_once_within_interval(self):
         calls = self._status_env()
         st, obj, _ = self.w.req("POST", "/api/quota/refresh", {})
@@ -3401,7 +3432,7 @@ class WebApiTests(unittest.TestCase):
     def test_quota_nulls_when_no_file(self):
         self.e.cfg.rate_file = os.path.join(self.e.tmp.name, "nope.json")
         st, obj, _ = self.w.req("GET", "/api/sessions")
-        self.assertEqual(obj["quota"], {"h5": None, "d7": None, "stale": False, "updated": None, "h5_reset": None, "pinned": []})
+        self.assertEqual(obj["quota"], {"h5": None, "d7": None, "stale": False, "updated": None, "h5_reset": None, "d7_reset": None, "pinned": []})
 
     def test_quota_pin_row_goes_to_sessions_tiles_and_back(self):
         self._status_env()
