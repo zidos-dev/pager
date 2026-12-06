@@ -1,12 +1,10 @@
 // Service worker for the sessions app: caches only the app shell (network-first) + Web Push.
 // /api/* and /f/* are never cached: they carry session data and temporary file links.
-const CACHE = 'zidos-pager-shell-v8';  // v8: fcore-console-v14 operator aesthetic + JetBrains Mono
+const CACHE = 'zidos-pager-shell-v10';  // v10: restored 0393f81 Onest + glass/lime + 4-harness UI
 const SHELL = [
   '/app/', '/app/index.html', '/app/manifest.webmanifest',
   '/app/icon-192.png', '/app/icon-512.png', '/app/icon-maskable-512.png',
   '/app/layers.css', '/app/layers.js', '/app/menu.css', '/app/menu.js', '/app/voice.js',
-  '/app/ZidosSans-Regular.woff2', '/app/ZidosSans-Medium.woff2', '/app/ZidosSans-SemiBold.woff2',
-  '/app/jbm.woff2',
   '/app/onest-latin.woff2', '/app/onest-cyrillic.woff2',
 ];
 

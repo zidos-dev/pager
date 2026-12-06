@@ -11422,7 +11422,7 @@ class Bot:
             group = "old"
         elif state == "blocked" or ask:
             group = "wait"
-        elif state in ("done", "failed"):
+        elif state in ("done", "failed", "stopped"):
             group = "done"
         else:
             group = "work"
@@ -13848,7 +13848,7 @@ class BoundedHTTPServer(ThreadingHTTPServer):
             self._slots.release()
 
 
-_ASSET_REF = re.compile(rb'((?:href|src)="/app/)([\w./-]+\.(?:css|js))"')
+_ASSET_REF = re.compile(rb'((?:href|src)="/app/)([\w./-]+\.(?:css|js))(?:\?[^"]*)?"')
 
 
 def version_assets(html, root):

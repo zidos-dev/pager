@@ -299,9 +299,9 @@
     return r;
   }
   function applyRect(el,r){
-    var W=window.innerWidth, H=scr.getBoundingClientRect().height||window.innerHeight, rad=10;
-    if(r&&el){ rad=parseFloat(getComputedStyle(el).borderTopLeftRadius)||10; }
-    else{ r={left:W*.3,right:W*.7,top:H*.36,bottom:H*.64,width:0}; rad=16; el=null; }
+    var W=window.innerWidth, H=scr.getBoundingClientRect().height||window.innerHeight, rad=14;
+    if(r&&el){ rad=parseFloat(getComputedStyle(el).borderTopLeftRadius)||14; }
+    else{ r={left:W*.3,right:W*.7,top:H*.36,bottom:H*.64,width:0}; rad=28; el=null; }
     de.style.setProperty("--lo-t",Math.max(-40,r.top).toFixed(1)+"px");
     de.style.setProperty("--lo-l",r.left.toFixed(1)+"px");
     de.style.setProperty("--lo-r",(W-r.right).toFixed(1)+"px");
@@ -850,8 +850,6 @@
   var pillRO=window.ResizeObserver?new ResizeObserver(placePill):null;
   D.addEventListener("keydown",function(e){
     if(e.key==="Escape"&&e.target.closest&&e.target.closest("#q-row")) return; // Escape в поиске закрывает только поиск
-    var sh=$("shade"), lb=$("lb");
-    if(e.key==="Escape"&&((sh&&!sh.hidden)||(lb&&!lb.hidden)||D.querySelector(".mn-root.mn-on"))) return; // верхний лист/меню/лайтбокс закрывается первым
     if(S.root&&S.own&&S.state==="open"&&S.sheet.contains(e.target)&&e.key==="Enter"&&(e.metaKey||e.ctrlKey)){
       e.preventDefault(); e.stopImmediatePropagation(); sendOwn(); return;
     }
@@ -921,10 +919,8 @@
   };
   function level(v){return v>=85?"hot":v>=60?"warn":"";}
   function tween(i,pct,instant){
-    var tr=i.parentNode,rw=tr?tr.getBoundingClientRect().width:0;
+    var tr=i.parentNode,w=tr.getBoundingClientRect().width||1,cur=i.getBoundingClientRect().width/w*100;  // обе дробные: целый clientWidth при дробной колонке давал «разницу» и анимацию ширины на каждом опросе (09.11)
     i.getAnimations().forEach(function(a){a.cancel();});
-    if(rw<2){i.style.width=pct+"%";return;}
-    var cur=i.getBoundingClientRect().width/rw*100;
     i.style.width=pct+"%";
     if(instant||reduced()||Math.abs(cur-pct)<.1)return;
     i.animate([{width:cur+"%"},{width:pct+"%"}],{duration:DUR,easing:ease(),fill:"backwards"});
@@ -932,11 +928,10 @@
 
   /* ---- построение ---- */
   function longLabel(k,raw){if(k!=="h5"&&k!=="d7")return raw;var ru=/[чд]/i.test(raw||"")||/ru/i.test(de.lang||"");return k==="h5"?(ru?"5 часов":"5 hours"):(ru?"7 дней":"7 days");}
-  function tileTitle(k,raw){if(k!=="h5"&&k!=="d7")return String(raw||"").split("·")[0].trim()||raw;var ru=/[чд]/i.test(raw||"")||/ru/i.test(de.lang||"");return k==="h5"?(ru?"claude 5ч":"claude 5h"):(ru?"7д":"7d");}
   function ensureTile(k,raw){
     var t=tiles[k];if(t)return t;
     var root=document.getElementById("lab-q");
-    var tile=el("div","lqt"),lab=el("span","lql",tileTitle(k,raw)),row=el("span","lqv"),num=el("span"),pc=el("span","lqp","%"),
+    var tile=el("div","lqt"),lab=el("span","lql",longLabel(k,raw)),row=el("span","lqv"),num=el("span"),pc=el("span","lqp","%"),
         bd=el("span","lqb"),cap=el("span","lqc"),fill=el("i"),rs=el("span","lqr");
     row.appendChild(num);row.appendChild(pc);cap.appendChild(fill);cap.setAttribute("aria-hidden","true");
     [lab,row,bd,cap,rs].forEach(function(x){tile.appendChild(x);});
