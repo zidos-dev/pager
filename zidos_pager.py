@@ -13191,13 +13191,9 @@ class Bot:
         return sid
 
     def new_cwd_trusted(self, cwd):
-        """The default folder and anything under ~/code start without asking."""
-        real = os.path.realpath(cwd)
-        for base in (self.cfg.default_cwd, os.path.join(self.cfg.home, "code")):
-            base = os.path.realpath(os.path.expanduser(base))
-            if real == base or real.startswith(base + os.sep):
-                return True
-        return False
+        """Only ~/code and below start without asking (the default folder is the home directory unless set)."""
+        real, base = os.path.realpath(cwd), os.path.realpath(os.path.join(self.cfg.home, "code"))
+        return real == base or real.startswith(base + os.sep)
 
     def api_new(self, uid, body, confirmed=False):
         files = []

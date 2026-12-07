@@ -35,6 +35,7 @@ class ModelLabelTests(unittest.TestCase):
 
     def test_new_session_accepts_fable(self):
         e = base.Env(self)
+        e.bot.new_cwd_trusted = lambda cwd: True  # the S8 confirmation itself: tests/test_sec_s6s8.py
         for model in ("fable", "claude-fable-5-1", "opus", "sonnet", "haiku"):
             code, res = e.bot.api_new(1, {"text": "t", "model": model})
             self.assertEqual(code, 200, res)

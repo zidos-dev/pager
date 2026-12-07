@@ -3687,11 +3687,14 @@ class WebApiTests(unittest.TestCase):
         self.assertEqual(st, 400)
         st, obj, _ = self.w.req("POST", "/api/new", {"text": " "})
         self.assertEqual(st, 400)
-        st, obj, _ = self.w.req("POST", "/api/new", {"text": "дома"})  # папка по умолчанию
+        st, obj, _ = self.w.req("POST", "/api/new", {"text": "дома"})  # папка по умолчанию = дом: тоже с подтверждением
+        self.assertEqual(st, 202)
+        e.bot.handle_update(e.cb("cf:%s:y" % obj["confirm"]))
         self.assertEqual([r for r in e.runs if "--bg" in r[0]][-1][1], e.cfg.default_cwd)
 
     def test_dirs_query_and_new_multipart(self):
         e = self.e
+        e.bot.new_cwd_trusted = lambda cwd: True  # the S8 confirmation itself: tests/test_sec_s6s8.py
         # GET /api/dirs?q=
         st, obj, _ = self.w.req("GET", "/api/dirs?q=/nonexistent/path/123")
         self.assertEqual(st, 200)
@@ -8388,6 +8391,7 @@ class SdkTests(unittest.TestCase):
     def test_api_new_sdk_flag(self):
         fake = FakeSdk(self, key=False)
         e = sdk_env(self, fake, watch=False)
+        e.bot.new_cwd_trusted = lambda cwd: True  # the S8 confirmation itself: tests/test_sec_s6s8.py
         code, res = e.bot.api_new(1, {"text": "t", "cwd": e.tmp.name, "sdk": True})
         self.assertEqual(code, 400)
         fake.key = True
@@ -8397,6 +8401,7 @@ class SdkTests(unittest.TestCase):
     def test_api_new_model_per_session(self):  # 08.11 20:28 owner: «Почему нет выбора модели в экране нового чата?»
         fake = FakeSdk(self)
         e = sdk_env(self, fake, watch=False)
+        e.bot.new_cwd_trusted = lambda cwd: True  # the S8 confirmation itself: tests/test_sec_s6s8.py
         code, res = e.bot.api_new(1, {"text": "t", "cwd": e.tmp.name, "sdk": True, "model": "glm-5.3"})
         self.assertEqual(code, 200)
         self.assertEqual(fake.calls("session.start")[-1]["model"], "glm-5.3")
@@ -8407,6 +8412,7 @@ class SdkTests(unittest.TestCase):
 
     def test_api_new_model_claude_code(self):
         e = Env(self)
+        e.bot.new_cwd_trusted = lambda cwd: True  # the S8 confirmation itself: tests/test_sec_s6s8.py
         code, _ = e.bot.api_new(1, {"text": "t", "model": "sonnet"})
         self.assertEqual(code, 200)
         cmd = [r for r in e.runs if "--bg" in r[0]][-1][0]
@@ -8426,6 +8432,7 @@ class SdkTests(unittest.TestCase):
     def test_api_new_multipart_files(self):
         fake = FakeSdk(self)
         e = sdk_env(self, fake, watch=False)
+        e.bot.new_cwd_trusted = lambda cwd: True  # the S8 confirmation itself: tests/test_sec_s6s8.py
         f1 = ("a.txt", b"hello world")
         f2 = ("b.py", b"print(1)")
         body, ctype = multipart({"text": "Task with 2 files", "cwd": e.tmp.name, "sdk": "1"}, files=[f1, f2])

@@ -83,12 +83,13 @@ class S8(unittest.TestCase):
         self.press(cid, "y")
         self.assertEqual(self.started(), [])
 
-    def test_new_inside_code_and_default_run_at_once(self):
+    def test_new_inside_code_runs_at_once_default_home_asks(self):
         inside = os.path.join(self.e.cfg.home, "code", "p")
         os.makedirs(inside)
         self.assertEqual(self.post_new(inside)[0], 200)
-        self.assertEqual(self.w.req("POST", "/api/new", {"text": "x"})[0], 200)
         self.assertEqual(self.asks(), [])
+        self.e.cfg.default_cwd = self.e.cfg.home  # unset CC_DEFAULT_CWD = the home directory: not a free pass
+        self.assertEqual(self.w.req("POST", "/api/new", {"text": "x"})[0], 202)
 
     def test_perms_all_needs_allow_others_do_not(self):
         self.assertEqual(self.w.req("POST", "/api/perms", {"target": "sessions", "mode": "edits"})[0], 200)
