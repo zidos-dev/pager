@@ -2641,15 +2641,15 @@ async function hydrate(){
 }
 function fmtSize(n){ if (!n && n !== 0) return ""; return n < 1024 ? n + " " + t("szB") : n < 1048576 ? Math.round(n / 1024) + " " + t("szK") : (n / 1048576).toFixed(1).replace(".", t("decSep")) + " " + t("szM"); }
 $("s-hist").addEventListener("click", async e => {
-  const d = e.target.closest("[data-dl]"), t = e.target.closest("[data-tg]");
-  if (!sess || (!d && !t)) return;
+  const d = e.target.closest("[data-dl]"), tgb = e.target.closest("[data-tg]");
+  if (!sess || (!d && !tgb)) return;
   try{
     if (d){
       const r = await api("file?path=" + encodeURIComponent(d.dataset.dl));
       const url = new URL(r.url, location.href).href;
       if (tg && tg.downloadFile) tg.downloadFile({url, file_name: d.dataset.name}); else window.open(url, "_blank");
     } else {
-      const r = await api(`session/${encodeURIComponent(sess.id)}/sendfile`, {path: t.dataset.tg});
+      const r = await api(`session/${encodeURIComponent(sess.id)}/sendfile`, {path: tgb.dataset.tg});
       toast(r.ok ? t("tgSent") : (r.error || t("fileNotSent"))); if (r.ok) haptic("ok");
     }
   }catch(x){ toast(x.message === "auth" ? t("openFromTgShort") : t("failedWith", {m: x.message})); }

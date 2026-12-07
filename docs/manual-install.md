@@ -170,7 +170,7 @@ refuse to start without the OS sandbox.
 | Kimi (not tested: needs a Kimi Code subscription) | `https://api.kimi.com/coding` | `kimi-for-coding` | `KIMI_API_KEY` |
 
 The runner's `sdk.env` also takes `CC_SDK_STRONG_MODEL` (model for change requests, default: the same model),
-`CC_SDK_MAX_TURNS` (steps per answer, default 30) and `CC_CHAT_SITE` (a site the chat sandbox may reach).
+`CC_SDK_MAX_TURNS` (steps per answer, default 30) and `CC_CHAT_SITE` (a site the chat sandbox may reach). `CC_CHAT_TRUST=1` lifts the chat sandbox and the owner checks, but only for the Pager owner and the Telegram user ids listed in `CC_CHAT_TRUST_USERS` (comma-separated); every other group member stays in the sandbox and needs the owner's 🔐. With `CC_CHAT_TRUST=1` and an empty list only the owner is trusted (a warning is logged at start).
 
 **Codex** is not Anthropic-compatible, so it is a separate engine for the group: run `codex login`, then set `CC_RESPONDER_ENGINE=codex` (and optionally `CC_CODEX_MODEL`) in `~/.config/zidos-pager/env`. It reads the folder and answers but changes nothing; no SDK runner is needed for the group. Private-chat sessions stay on the runner. Use it only in a group of people you trust: the model can read the Codex login file, so a guest could ask for it.
 

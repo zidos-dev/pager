@@ -54,6 +54,25 @@ CHAT_TOOLS = ["Read", "Grep", "Glob", "Bash", "Edit", "Write", "WebFetch", "WebS
 CHAT_HIDDEN = (".mcp.json", ".claude", ".git", ".envrc")
 
 
+def clone_secret_files(cwd):
+    """The real paths of the clone's secret files (the CHAT_DENY globs, e.g. .env*, *.pem, .git/config)."""
+    # every rule is «**/…»: matched against «/» + the path in the clone. One walk without following links (a link to /usr
+    # took minutes, N11); .git is not entered, only its config is looked at
+    pats = ["*/" + rule[len("Read(**/"):-1] for rule in CHAT_DENY]
+    hits, seen = [], 0
+    for root, dirs, files in os.walk(cwd, followlinks=False):
+        dirs[:] = [d for d in dirs if d not in (".git", "node_modules")]
+        seen += len(files) + len(dirs)
+        if seen > 200000:
+            raise OSError("the chat clone is too large to mask its secret files")  # fail closed: no answer, not an open box
+        names = files + ([".git/config"] if os.path.isfile(os.path.join(root, ".git", "config")) else [])
+        for n in names:
+            x = os.path.join(root, n)
+            if not os.path.islink(x) and any(fnmatch.fnmatchcase("/" + os.path.relpath(x, cwd), q) for q in pats):
+                hits.append(x)
+    return sorted(hits)
+
+
 def chat_sandbox(cwd, write=False):
     """Bash of a chat session runs at once inside the OS sandbox: it reads the project and nothing else in the
     home folder, writes nothing (a change has to leave the sandbox, which is a permission request), and reaches
@@ -71,8 +90,11 @@ def chat_sandbox(cwd, write=False):
     deny = hidden if write else [os.path.join(root, x) for x in top + [x for x in CHAT_HIDDEN if x not in top]]
     # reads: only the clone (+ optional CC_CHAT_EXTRA_READ dirs) and system dirs; CC_CHAT_READ_ANY=1 restores «all but ~/»
     extra_read = [os.path.realpath(x.strip()) for x in os.environ.get("CC_CHAT_EXTRA_READ", "").split(":") if x.strip()]
-    fs = {"denyRead": ["~/"], "allowRead": [root, *extra_read]} if os.environ.get("CC_CHAT_READ_ANY", "").strip() == "1" else \
-        {"denyRead": ["/"], "allowRead": [root, *extra_read, "/usr", "/bin", "/lib", "/lib64", "/etc/ssl", "/etc/alternatives"]}
+    # the CLI's Linux sandbox does not expand denyRead globs (NV-P0-2): the clone's secret files are named, found now (a file that
+    # appears later is not covered)
+    secrets = clone_secret_files(root)
+    fs = {"denyRead": ["~/", *secrets], "allowRead": [root, *extra_read]} if os.environ.get("CC_CHAT_READ_ANY", "").strip() == "1" else \
+        {"denyRead": ["/", *secrets], "allowRead": [root, *extra_read, "/usr", "/bin", "/lib", "/lib64", "/etc/ssl", "/etc/alternatives"]}
     return {"enabled": True, "autoAllowBashIfSandboxed": True, "allowUnsandboxedCommands": True,
             "failIfUnavailable": True,
             "filesystem": {**fs, "denyWrite": deny},
@@ -121,12 +143,12 @@ def chat_net_ok(host):
     return public_host(host)
 
 
-def chat_free(tool, inp):
+def chat_free(tool, inp, boxed=True):
     """A chat session may run this without the owner (reading the web needs no confirmation): web search,
     any public https page, sandbox network to a public host. Addresses of this machine and its networks wait for the owner."""
     if tool == "WebSearch":
         return True
-    if tool == "Bash" and isinstance(inp, dict) and inp.get("dangerouslyDisableSandbox") in (None, False):  # «true» as a string is not «in the sandbox» (N10)
+    if boxed and tool == "Bash" and isinstance(inp, dict) and inp.get("dangerouslyDisableSandbox") in (None, False):  # «true» as a string is not «in the sandbox» (N10)
         # runs inside the OS sandbox whatever it is (the CLI still asks for «$(…)» and the like): nothing to confirm
         return True
     if tool == "SandboxNetworkAccess" and isinstance(inp, dict):
@@ -392,6 +414,43 @@ def _unwrap(words):
     return words, True
 
 
+def bash_scan(cmd):
+    """Quote-aware split. -> (segments split at ; & | newline outside quotes, the text outside single quotes, quotes balanced).
+    A «'» inside «"…"» is a letter, a «;» inside quotes splits nothing."""
+    segs, cur, lit, q, i, odd = [], [], [], None, 0, False
+    while i < len(cmd):
+        c = cmd[i]
+        if q is None and c == "#" and (i == 0 or cmd[i - 1] in " \t\n;&|("):  # a comment runs to the end of the line
+            j = cmd.find("\n", i)
+            j = len(cmd) if j < 0 else j
+            odd = odd or bool(re.search(r"['\"`;&|$]", cmd[i:j]))  # code-like text in a comment: ask rather than trust the reading
+            i = j
+            continue
+        if q is None and c == "$" and cmd[i + 1:i + 2] == "'":
+            odd = True  # ANSI-C quoting: «\'» does not close it, this scanner would drift: unreadable, ask
+        if q == "'":
+            cur.append(c)
+            q = None if c == "'" else q
+        elif c == "\\" and i + 1 < len(cmd):
+            cur.append(cmd[i:i + 2])
+            lit.append(cmd[i:i + 2])
+            i += 1
+        elif q == '"' or c in "'\"":
+            cur.append(c)
+            lit.append(c if c == '"' or q else "")
+            q = None if q == '"' and c == '"' else (c if q is None else q)
+        elif c in ";&|\n":
+            segs.append("".join(cur))
+            cur = []
+            lit.append(" ")
+        else:
+            cur.append(c)
+            lit.append(c)
+        i += 1
+    segs.append("".join(cur))
+    return [x.strip() for x in segs if x.strip()], "".join(lit), q is None and not odd
+
+
 def bash_deny_view(cmd):
     """(segments a Bash deny rule can see, opaque).
     Opaque: a substitution, bash -c / sh -c / eval, or xargs with a command. The caller must not mode:all that line
@@ -399,11 +458,10 @@ def bash_deny_view(cmd):
     if not isinstance(cmd, str) or not cmd.strip():
         return [], False
     # single-quoted text and quoted-heredoc bodies are literal: a «$(» there runs nothing
-    lit = re.sub(r"<<-?\s*(['\"])(\w+)\1.*?\n\s*\2(?=\n|$)", "", cmd, flags=re.S)
-    lit = re.sub(r"'[^']*'", "''", lit)
+    segs, lit, _ = bash_scan(re.sub(r"<<-?\s*(['\"])(\w+)\1.*?\n\s*\2(?=\n|$)", "", cmd, flags=re.S))
     opaque = any(x in lit for x in ("$(", "`", "<(", ">("))
     out = []
-    for seg in bash_segments(cmd, strict=False) or []:
+    for seg in segs:
         raw = " ".join(seg.split())
         if raw:
             out.append(raw)
@@ -496,7 +554,7 @@ def _rule_hit(rule, tool, inp, cwd):
     return False
 
 
-def perm_decide(pol, tool, inp, cwd, chat):
+def perm_decide(pol, tool, inp, cwd, chat, trusted=False):
     """-> ("allow" | "deny" | None, the rule or mode that decided). None: ask the owner."""
     try:
         if not isinstance(pol, dict) or tool == "AskUserQuestion" or not isinstance(inp, dict):
@@ -513,12 +571,14 @@ def perm_decide(pol, tool, inp, cwd, chat):
                 t, spec = perm_rule_parse(r)
                 if t == "Bash" and any(_bash_rule(spec, seg) for seg in seen):
                     return "deny", r
+            if not bash_scan(str(inp.get("command") or ""))[2]:
+                return None, ""  # an unbalanced quote: the line cannot be read, the owner decides
         else:
             for r in deny:
                 if _rule_hit(r, tool, inp, cwd):
                     return "deny", r
-        # CC_CHAT_TRUST=1 (per bot, sdk.env): the owner gave this group full rights, past the sandbox too (StatsFlow 18.11)
-        if chat and os.environ.get("CC_CHAT_TRUST", "").strip() != "1" and (
+        # trusted: Pager started this session for the owner or a CC_CHAT_TRUST_USERS id (CC_CHAT_TRUST=1): past the sandbox too
+        if chat and not trusted and (
                 (tool == "Bash" and inp.get("dangerouslyDisableSandbox") not in (None, False))
                      or (tool == "SandboxNetworkAccess" and not chat_net_ok(inp.get("host")))):
             return None, ""  # past the sandbox, or a name outside the site: the owner decides
@@ -534,7 +594,7 @@ def perm_decide(pol, tool, inp, cwd, chat):
             for r in allow:
                 if _rule_hit(r, tool, inp, cwd):
                     return "allow", r
-        if mode == "all" and (not chat or os.environ.get("CC_CHAT_TRUST", "").strip() == "1"):
+        if mode == "all" and (not chat or trusted):
             # an unparsed command plus any Bash deny: do not pretend the line was read
             if not (tool == "Bash" and bash_opaque and any(perm_rule_parse(r)[0] == "Bash" for r in deny)):
                 return "allow", "mode:all"
@@ -732,7 +792,7 @@ def is_our_cli(pid):
 
 class Session:
     PUBLIC = ("id", "session_id", "cwd", "name", "model", "state", "detail", "budget_usd",
-              "cost_usd", "created", "updated", "always", "chat", "write", "perms", "auto")
+              "cost_usd", "created", "updated", "always", "chat", "write", "trusted", "perms", "auto")
 
     def __init__(self, **kw):
         self.id = kw["id"]
@@ -750,6 +810,7 @@ class Session:
         self.always = [x for x in kw.get("always", []) if isinstance(x, str)]
         self.chat = kw.get("chat") is True
         self.write = kw.get("write") is True  # a chat session whose sandbox may write in the project (the owner's)
+        self.trusted = kw.get("trusted") is True  # Pager's verdict on who started it; with CC_CHAT_TRUST=1 only these run unboxed
         self.perms = kw.get("perms") if isinstance(kw.get("perms"), str) else None  # the owner's policy file
         self.cli_deny = None  # the deny rules the running CLI was started with (not saved: set at each client start)
         self.auto = [x for x in kw.get("auto", []) if isinstance(x, dict)][-20:]  # what the rules decided, newest last
@@ -942,7 +1003,7 @@ class Runner:
         s = Session(id="s-" + uuid.uuid4().hex[:8], session_id=str(uuid.uuid4()),
                     cwd=os.path.abspath(cwd), name=prompt.strip().splitlines()[0][:60],
                     model=model, state="working", budget_usd=budget, chat=chat,
-                    write=chat and p.get("write") is True,
+                    write=chat and p.get("write") is True, trusted=chat and p.get("trusted") is True,
                     perms=perms)
         self.sessions[s.id] = s
         self._save()
@@ -1118,15 +1179,20 @@ class Runner:
         s.epoch += 1
         s.task = asyncio.get_running_loop().create_task(self._run(s, text, resume, s.epoch))
 
+    @staticmethod
+    def _unboxed(s):
+        """No OS sandbox only for a session Pager marked trusted (owner / CC_CHAT_TRUST_USERS) while CC_CHAT_TRUST=1 stands."""
+        return s.chat and s.trusted and os.environ.get("CC_CHAT_TRUST", "").strip() == "1"
+
     def _make_can_use_tool(self, s):
         sdk = load_sdk()
 
         async def can_use_tool(tool_name, tool_input, ctx):
-            verdict, why = perm_decide(perm_load(s.perms, s.chat), tool_name, tool_input, s.cwd, s.chat)
+            verdict, why = perm_decide(perm_load(s.perms, s.chat), tool_name, tool_input, s.cwd, s.chat, self._unboxed(s))
             if verdict == "deny":  # the owner's «never» wins over everything, chat freedoms included
                 self._auto(s, tool_name, tool_input, "deny", why)
                 return sdk.PermissionResultDeny(message="Denied by the owner's rule %s." % why)
-            if s.chat and chat_free(tool_name, tool_input):
+            if s.chat and chat_free(tool_name, tool_input, not self._unboxed(s)):
                 return sdk.PermissionResultAllow()
             if s.chat and tool_name == "AskUserQuestion":
                 return sdk.PermissionResultDeny(message="Nobody answers questions here: ask in your reply instead.")
@@ -1193,8 +1259,7 @@ class Runner:
                 "ANTHROPIC_DEFAULT_SONNET_MODEL": s.model, "ANTHROPIC_DEFAULT_HAIKU_MODEL": s.model,
                 "ANTHROPIC_SMALL_FAST_MODEL": s.model, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"})
         if s.chat:  # no project settings or MCP; secrets are denied by the CLI itself, not by the prompt
-            _trusted = os.environ.get("CC_CHAT_TRUST", "").strip() == "1"
-            _sb = None if _trusted else chat_sandbox(s.cwd, s.write)
+            _sb = None if self._unboxed(s) else chat_sandbox(s.cwd, s.write)
             kw.update(setting_sources=[], strict_mcp_config=True, tools=list(CHAT_TOOLS),
                       settings=self._helper_settings(list(CHAT_DENY) + s.cli_deny, _sb))
         if self.login:  # a sign-in: the machine's own CLI, updated with it, never the SDK's bundled copy

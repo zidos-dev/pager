@@ -1052,8 +1052,8 @@ class PermRuleTests(unittest.TestCase):
         os.mkdir(self.out)
         os.symlink(self.out, os.path.join(self.cwd, "link"))
 
-    def d(self, pol, tool, inp, chat=False):
-        return sdk_runner.perm_decide(pol, tool, inp, self.cwd, chat)[0]
+    def d(self, pol, tool, inp, chat=False, trusted=False):
+        return sdk_runner.perm_decide(pol, tool, inp, self.cwd, chat, trusted)[0]
 
     def test_double_star_slash_also_matches_the_root(self):
         # as in Claude Code (gitignore): **/x is x at any depth, the folder's root included; a deny must not miss .env there
@@ -1263,14 +1263,14 @@ class PermRuleTests(unittest.TestCase):
 
     def test_chat_trust_flag_lifts_owner_checks(self):
         pol = {"mode": "all", "allow": ["Bash"]}
-        os.environ["CC_CHAT_TRUST"] = "1"
+        self.assertEqual(self.d(pol, "Bash", {"command": "git push", "dangerouslyDisableSandbox": True}, chat=True, trusted=True), "allow")
+        self.assertEqual(self.d({"mode": "all"}, "Bash", {"command": "rm -rf build"}, chat=True, trusted=True), "allow")
+        self.assertIsNone(self.d({"mode": "edits"}, "Bash", {"command": "rm -rf build"}, chat=True, trusted=True))  # the flag widens, the mode still decides
+        os.environ["CC_CHAT_TRUST"] = "1"  # the env alone no longer decides: only a session Pager marked trusted does
         try:
-            self.assertEqual(self.d(pol, "Bash", {"command": "git push", "dangerouslyDisableSandbox": True}, chat=True), "allow")
-            self.assertEqual(self.bash({"mode": "all"}, "rm -rf build", chat=True), "allow")
-            self.assertIsNone(self.bash({"mode": "edits"}, "rm -rf build", chat=True))  # the flag widens, the mode still decides
+            self.assertIsNone(self.d(pol, "Bash", {"command": "git push", "dangerouslyDisableSandbox": True}, chat=True))
         finally:
             del os.environ["CC_CHAT_TRUST"]
-        self.assertIsNone(self.d(pol, "Bash", {"command": "git push", "dangerouslyDisableSandbox": True}, chat=True))
 
     def test_web_domain(self):
         pol = {"allow": ["WebFetch(domain:example.com)"]}

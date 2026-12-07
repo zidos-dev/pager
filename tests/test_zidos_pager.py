@@ -11167,6 +11167,7 @@ class ResponderTests(unittest.TestCase):
     def codex_quota_case(self, claude_out=False, engine="codex", err="ERROR: You've hit your usage limit. Try again later."):
         e, fake = responder_env(self)
         e.bot.cfg.responder_engine = engine
+        e.bot.cfg.allowed = {777}  # grok/gemini guests go to sdk (S2); the owner's turn reaches the login engine
         calls = []
 
         def run(cmd, **kw):
@@ -11869,6 +11870,7 @@ class ChatBotTests(unittest.TestCase):
 
     def test_owner_requests_run_without_confirmation(self):
         e, fake = self.env()
+        open(os.path.join(e.bot.cfg.responder_cwd, "README.md"), "w").close()  # an existing file: a new top-level one asks (P1-1)
         e.bot.chat_update(gmsg("@sf_chat_bot поправь опечатку", uid=1, name="Сергей"))
         self.opened(e, fake, perm_req(tool="Edit", inp={"file_path": "README.md"}))
         self.assertEqual(fake.calls("session.answer"), [{"id": "s-aabbccdd", "req": "r-00000001", "decision": "allow"}])

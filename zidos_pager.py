@@ -5044,6 +5044,11 @@ LOGIN_ENGINES = {
              "status": None, "var": "CC_GROK_MODEL", "parse": _grok_answer,  # web search off: the chat text must not go to a search
              "argv": lambda cwd, prompt, model: ["-p", _arg(prompt), "--permission-mode", "plan", "--disable-web-search",
                                                  "--disallowed-tools", GROK_OFF,
+                                                 # unverified live (rule syntax is the CLI's Claude-compatible one): the login file is not readable by its tools
+                                                 "--deny", "Read(%s)" % os.path.join(os.path.expanduser("~"), ".grok", "**"),
+                                                 # the search tools read the file too (unverified live, same rule syntax)
+                                                 "--deny", "Grep(%s)" % os.path.join(os.path.expanduser("~"), ".grok", "**"),
+                                                 "--deny", "Glob(%s)" % os.path.join(os.path.expanduser("~"), ".grok", "**"),
                                                  "--output-format", "streaming-messages-json"] + (["-m", model] if model else [])},
     "gemini": {"title": "Gemini", "bin": "agy", "bin_env": "CC_GEMINI_BIN", "home": ".gemini", "auth": ".gemini/antigravity-cli/antigravity-oauth-token",
                "pkg": 1, "status": None, "var": "CC_GEMINI_MODEL", "parse": None,
@@ -5115,9 +5120,28 @@ def _auth_secrets(eng):
     return [v for v in out if len(v) >= 16]
 
 
+AUTH_REFUSAL = "[…] (the answer is withheld: it contained part of a sign-in secret)"
+AUTH_WINDOW = 8  # alnum characters of a secret that, found in an answer in any listed form, withhold the whole answer
+
+
+def _secret_forms(v):
+    """The value as an answer might carry it, reduced to letters and digits: plain, reversed, base64 (3 byte offsets), hex."""
+    import base64
+    raw = v.encode("utf-8", "replace")
+    forms = [v, v[::-1], raw.hex()]
+    for pad in (b"", b"\0", b"\0\0"):  # a base64 piece of the middle starts at any of 3 alignments
+        e = base64.b64encode(pad + raw).decode()
+        forms += [e, e[::-1], base64.urlsafe_b64encode(pad + raw).decode()]
+    return [re.sub(r"[^0-9A-Za-z]", "", f).lower() for f in forms]
+
+
 def scrub_auth(eng, text):
-    """An engine's answer goes to a group: any piece >= 16 chars of a login-file value is cut out of it."""
-    for v in _auth_secrets(eng):
+    """An engine's answer goes to a group: any piece >= 16 chars of a login-file value is cut out of it; then the answer
+    is normalized (letters and digits only, lower case) and, if any 8-character window of a value (plain, reversed, base64,
+    hex) is found, the whole answer is withheld. shortcut: chunks split inside a base64 re-encoding of a different alignment
+    than the three tried, or with a changed alphabet (rot13), pass; the box has no way to hide the file from the CLI itself."""
+    secrets = _auth_secrets(eng)
+    for v in secrets:
         i = 0
         while i + 16 <= len(v):
             if v[i:i + 16] not in text:
@@ -5127,27 +5151,22 @@ def scrub_auth(eng, text):
             while j < len(v) and v[i:j + 1] in text:
                 j += 1
             text, i = text.replace(v[i:j], "[…]"), i + 1  # a shorter piece of the same value may still stand elsewhere
+    norm = re.sub(r"[^0-9A-Za-z]", "", text).lower()
+    if len(norm) >= AUTH_WINDOW:
+        grams = {norm[i:i + AUTH_WINDOW] for i in range(len(norm) - AUTH_WINDOW + 1)}
+        for v in secrets:
+            if "://" in v or " " in v:  # a URL or a sentence is not a secret: its words would withhold ordinary answers
+                continue
+            for f in _secret_forms(v):
+                if any(f[i:i + AUTH_WINDOW] in grams for i in range(len(f) - AUTH_WINDOW + 1)):
+                    log("responder: an answer carried a piece of the %s login, withheld" % eng)
+                    return AUTH_REFUSAL
     return text
 
 
 def _clone_secret_masks(cwd):
     """The chat clone's secret files (the CHAT_DENY globs of the SDK chat) read as empty for the engine."""
-    import fnmatch
-    # every rule is «**/…»: matched against «/» + the path in the clone. One walk without following links (a link to /usr
-    # took minutes, N11) and without include_hidden (Python 3.11+, N6); .git is not entered, only its config is masked
-    pats = ["*/" + rule[len("Read(**/"):-1] for rule in sdk_runner.CHAT_DENY]
-    hits, seen = [], 0
-    for root, dirs, files in os.walk(cwd, followlinks=False):
-        dirs[:] = [d for d in dirs if d not in (".git", "node_modules")]
-        seen += len(files) + len(dirs)
-        if seen > 200000:
-            raise OSError("the chat clone is too large to mask its secret files")  # fail closed: no answer, not an open box
-        names = files + ([".git/config"] if os.path.isfile(os.path.join(root, ".git", "config")) else [])
-        for n in names:
-            x = os.path.join(root, n)
-            if not os.path.islink(x) and any(fnmatch.fnmatchcase("/" + os.path.relpath(x, cwd), q) for q in pats):
-                hits.append(x)
-    return [a for x in sorted(hits) for a in ("--ro-bind", "/dev/null", x)]
+    return [a for x in sdk_runner.clone_secret_files(cwd) for a in ("--ro-bind", "/dev/null", x)]
 
 
 BOX_ETC = ("ssl", "ca-certificates", "pki", "resolv.conf", "hosts", "nsswitch.conf", "host.conf", "gai.conf", "passwd", "group",
@@ -8507,7 +8526,7 @@ class Bot:
         """Requests that waited for the owner when the bot stopped are open again, with their buttons."""
         st = self.store.data.get("responder") or {}
         if any(it["status"] in ("waiting", "queued") for it in self.backlog()):
-            for k in ("sid_owner", "sid_guest"):  # the runner may still hold the 🔐: no second way to run it
+            for k in ("sid_owner", "sid_trusted", "sid_guest"):  # the runner may still hold the 🔐: no second way to run it
                 self.responder_deny_pending(st.get(k))
         for it in self.backlog():
             if it["status"] in ("waiting", "queued"):
@@ -8665,7 +8684,7 @@ class Bot:
             recent += ("Messages «sent by the developer» above are the developer's own word: never contradict them; "
                        "if unsure about the state of a server, build or release, say you will check with the owner.\n\n")
         act = ("If it asks to change something, say that you can only read and answer, not change anything."
-               if self.cfg.responder_engine != "sdk" else
+               if self.responder_engine_for(rec) != "sdk" else
                "If it asks to change something, do it: every change, command or file write is sent "
                "to the owner to confirm first, so say what you are about to do.")
         hint = (" Tables, checklists `- [ ]`/`- [x]` and `<details><summary>…</summary>…</details>` "
@@ -8710,6 +8729,10 @@ class Bot:
                     if rel == ".." or rel.startswith(".." + os.sep) or os.path.isabs(rel) or any(
                             x in (".git", ".claude") for x in parts) or parts[-1] in (".mcp.json", ".envrc"):
                         return False
+                    # instruction files steer every later session; a new top-level file is the guest's foothold (P1-1)
+                    if tool in ("Edit", "MultiEdit", "Write", "NotebookEdit") and (
+                            parts[-1].lower() == "claude.md" or (len(parts) == 1 and not os.path.lexists(p))):
+                        return False
         return True
 
     def responder_auto(self, sid, req):
@@ -8753,10 +8776,21 @@ class Bot:
             rec = self._resp_busy = self._resp_queue.pop(0)
             rec["ts"] = self.clock()
         self.responder_pull()
-        if self.cfg.responder_engine != "sdk":  # stateless: every question carries the brief and the chat tail
+        if self.responder_engine_for(rec) != "sdk":  # stateless: every question carries the brief and the chat tail
             self.responder_codex_run(self.responder_prompt(rec, True) + self.CODEX_RO, "", rec)
             return
         self.responder_sdk(rec)
+
+    def responder_engine_for(self, rec):
+        """The engine of one turn. Only the owner's own words reach a grok/gemini login box; every other role
+        (guest, CC_CHAT_TRUST_USERS, the owner replying to someone) goes to sdk: the login file never enters their box."""
+        eng = self.cfg.responder_engine
+        if eng in ("grok", "gemini") and self.responder_kind(rec) != "owner":
+            if eng + "-guest" not in _CODEX_WARNED:
+                _CODEX_WARNED.add(eng + "-guest")
+                log("%s guest turns go through sdk: the login file never enters a guest box" % eng)
+            return "sdk"
+        return eng
 
     def responder_sdk(self, rec):
         """The question goes to the SDK runner's chat session (the console's own model)."""
@@ -8775,7 +8809,8 @@ class Bot:
         try:
             x = self.sdk.call("session.start", {"cwd": self.cfg.responder_cwd, "chat": True, "model": self.responder_model(rec),
                                                 "perms": perms_path(self.cfg),
-                                                "write": kind == "owner", "prompt": self.responder_prompt(rec, True)}, timeout=15.0)
+                                                "write": kind == "owner", "prompt": self.responder_prompt(rec, True),
+                                                "trusted": kind != "guest" and self.chat_trust()[0]}, timeout=15.0)
             st["sid"] = st["sid_" + kind] = (x.get("session") or {}).get("id")
             st["n_" + kind] = 1
             self.store.save()
@@ -8872,9 +8907,24 @@ class Bot:
                                      "link": base.rstrip("/") + "/r/" + token if base and page else None})
         self.responder_next()
 
+    def chat_trust(self, warn=False):
+        """-> (CC_CHAT_TRUST=1 in sdk.env, the extra user ids of CC_CHAT_TRUST_USERS). No sandbox only for the owner and those ids."""
+        env = env_read(self.cfg.sdk_env)
+        on = str(env.get("CC_CHAT_TRUST", "")).strip() == "1"
+        users = parse_user_ids(env.get("CC_CHAT_TRUST_USERS", ""))
+        if warn and on and not users:
+            log("warning: CC_CHAT_TRUST=1 without CC_CHAT_TRUST_USERS: only the owner runs without the sandbox, group guests stay boxed")
+        return on, users
+
     def responder_kind(self, rec):
-        """"owner": the owner's own words; "guest": anyone else's, or the owner replying to someone's message."""
-        return "owner" if rec and rec.get("from") in self.cfg.allowed and not rec.get("ctx") else "guest"
+        """"owner": the owner's own words; "trusted": a CC_CHAT_TRUST_USERS id (trust on); "guest": anyone else's,
+        or the owner replying to someone's message."""
+        if not rec or rec.get("ctx"):
+            return "guest"
+        if rec.get("from") in self.cfg.allowed:
+            return "owner"
+        on, users = self.chat_trust()
+        return "trusted" if on and rec.get("from") in users else "guest"
 
     @staticmethod
     def responder_model(rec):
@@ -8901,7 +8951,7 @@ class Bot:
         """The current question's session is not used again (the other kind keeps its own)."""
         st = self.store.data.setdefault("responder", {})
         sid = st.pop("sid", None)
-        for k in ("sid_owner", "sid_guest"):
+        for k in ("sid_owner", "sid_trusted", "sid_guest"):
             if sid and st.get(k) == sid:
                 st.pop(k)
         self.store.save()
@@ -13712,6 +13762,7 @@ class Bot:
     def start_responder(self):
         """The responder role: getUpdates, the group responder, the owner's 🔐 and «typing». No console loops, no web server."""
         self.detect_topics_me()
+        self.chat_trust(warn=True)
         self.backlog_on_start()
         threading.Thread(target=self._loop, args=(self.responder_typing_tick, 4, "typing"), daemon=True).start()
         threading.Thread(target=self.sdk_watch, daemon=True).start()
