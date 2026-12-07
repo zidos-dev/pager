@@ -18,8 +18,9 @@ LONG_Q = "Жду ответа: какой вариант шапки оставл
 LONG_WORK = "Длинное название рабочей сессии которое остаётся в одну строку в группе в работе и режется"
 LONG_DETAIL = "Длинная строка статуса работы которая остаётся в одну строку как раньше и обрезается многоточием в конце"
 
-# число полностью видимых ждущих карточек на первом экране на базе 8a93c17 (замер, Chromium и WebKit, обе темы)
-BASE_WAIT = {(393, 659): 4, (390, 844): 6}
+# число полностью видимых ждущих карточек на первом экране при плитках квот (замер f2b76ac, Chromium и WebKit, обе темы);
+# до 13.11 на тихой строке было 4 и 6
+BASE_WAIT = {(393, 659): 3, (390, 844): 5}
 
 L = {
     "ru": {
@@ -176,7 +177,7 @@ def run_case(pw, engine, width, height, theme, lang, offline, datafile):
         print(f"VISIBLE {tag} waiting={vis['n']} all={vis['all']} quota_h={vis['qh']} limit={vis['limit']}", flush=True)
         clamp = page.evaluate(CLAMP)
         base_n = BASE_WAIT[(width, height)]
-        check(vis["n"] > base_n, f"{tag}: fully visible waiting cards {vis['n']} > base {base_n}", str(vis))
+        check(vis["n"] >= base_n, f"{tag}: fully visible waiting cards {vis['n']} >= base {base_n}", str(vis))
         box = clamp["perm"]
         check(box and box["lines"] and box["nm"]["clamp"] == "1" and box["ds"]["clamp"] == "2" and box["ds"]["h"] > 24,
               f"{tag}: perm name is one line, question uses 2", str(box))
@@ -200,14 +201,11 @@ def run_case(pw, engine, width, height, theme, lang, offline, datafile):
         page.wait_for_selector("#list .card")
         page.wait_for_timeout(500)
         line = page.evaluate(LINE)
-        check(line["quiet"] and line["shown"] and line["tiles"] == 0, f"{tag}: quota tiles collapse to one line", str(line))
-        check(word["h5"] in line["text"] and word["d7"] in line["text"] and "Claude" in line["text"],
-              f"{tag}: quiet line names both quotas", str(line))
-        check(line["nums"] == ["34", "18"], f"{tag}: quiet line shows 34% and 18%", str(line["nums"]))
-        check(44 <= line["h"] <= 64, f"{tag}: quiet quota line is one short row", str(line["h"]))
+        # Владелец 13.11 01:52: плитки квот остаются и при ждущих сессиях, тихой строки нет (см. check_quota_sheet).
+        check(not line["quiet"] and not line["shown"] and line["tiles"] >= 2, f"{tag}: quota tiles stay while sessions wait", str(line))
         page.locator("#lab-q").click()
         page.wait_for_timeout(700)
-        check(page.locator("#quota-sheet").is_visible(), f"{tag}: tapping the quiet line opens the quota sheet")
+        check(page.locator("#quota-sheet").is_visible(), f"{tag}: tapping the quota tiles opens the quota sheet")
         page.keyboard.press("Escape")
         page.wait_for_timeout(500)
         gs = groups(page)
