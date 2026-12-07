@@ -288,6 +288,8 @@ _RU = {
     "permissions change": "меняются разрешения",
     "the description changes": "меняется описание",
     "The policy changed, repeat the request": "Политика изменилась, повторите",
+    "The session of device %s ended: the old token was used again. If it was not you, use «Sign out everywhere» in /devices.":
+        "Сессия устройства %s завершена: старый токен использован повторно. Если это были не вы — «Выйти на всех устройствах» в /devices.",
     "start a session in %s\nmodel: %s, sdk: %s, files: %s\ntask: «%s»": "начать сессию в %s\nмодель: %s, sdk: %s, файлы: %s\nзадание: «%s»",
     "Start with an empty context? The previous conversation stays on disk.":
         "Начать с пустым контекстом? Прежний разговор останется на диске.",
@@ -2261,7 +2263,8 @@ LOGIN_KEYS_MAX = 1000
 DEVICE_TTL = 30 * 24 * 3600  # sliding: idle this long and the device token is dead
 DEVICE_TOUCH = 300
 ROTATE_AFTER = 3600  # s: a device token older than this is replaced on the next request (X-Device-Token-New)
-ROTATE_GRACE = 60  # s: the replaced token still works this long, so parallel requests of the client do not get 401
+ROTATE_GRACE = 30  # s: the replaced token still works this long, so parallel requests of the client do not get 401
+DEVICE_MAX_AGE = 180 * 24 * 3600  # absolute: from the first sign-in of the chain (chain_created), whatever the rotations
 ROTATE_TOMB = 3 * 24 * 3600  # s: how long a replaced token is remembered (its use after the grace window = theft)
 TG_DEVICES_MAX = 10  # sessions issued for the mini-app (via initData) per user
 PUSH_MAX_FAILS = 5
@@ -6250,6 +6253,7 @@ class Bot:
         self._temp_lock = threading.Lock()
         self._route_lock = threading.Lock()  # All-feed messages are routed one by one
         self._cbl = threading.local()  # the button press being handled in this thread (see popup)
+        self._grace = {}  # old device hash -> (the new plain token, until): memory only, never in state.json
         self._confirms, self._confirm_lock = {}, threading.Lock()  # id -> a mini-app action waiting for «Allow» (memory only)
         self.topic_deleted = []
         self.tg.on_message = self._log_msg
@@ -10642,9 +10646,9 @@ class Bot:
         elif act == "pwa":
             self.cmd_pwa(chat)
         elif act == "dvx" and arg:
-            for h in [h for h, d in self.store.data.get("devices", {}).items()
-                      if d["uid"] == chat and h.startswith(arg) and not d.get("rotated_to")]:
-                self.remove_chain(h)
+            with self.store.lock:  # the button may name a token that was rotated since: the whole chain goes
+                for h in [h for h, d in self.store.data.get("devices", {}).items() if d["uid"] == chat and h.startswith(arg)]:
+                    self.remove_chain(h)
             text, markup = self.devices_view(chat)
             if mid:
                 self.tg.edit(chat, mid, text, markup or None)
@@ -12254,45 +12258,69 @@ class Bot:
         the old one works ROTATE_GRACE more seconds and gets the same answer; after that its use is theft: the whole chain dies."""
         h = sha256_hex(token or "")
         with self.store.lock:
-            devs = self.store.data.get("devices", {})
-            now = self.clock()
-            self.device_sweep(now)
-            dev = devs.get(h)
-            if not isinstance(dev, dict) or dev.get("uid") not in self.cfg.allowed:
-                return None
-            created, seen = dev.get("created"), dev.get("last_seen")
-            if not isinstance(created, (int, float)) or not isinstance(seen, (int, float)) or now - seen > DEVICE_TTL:
-                self.remove_device(h)
-                return None
-            nxt = dev.get("rotated_to")
-            if nxt:
-                if now <= dev.get("grace_until", 0) and nxt in devs and dev.get("rotated_token"):
-                    return dev["uid"], nxt, dev["rotated_token"]
-                self.remove_chain(h)
-                return None
-            if now - created > ROTATE_AFTER:
-                new = secrets.token_urlsafe(32)
-                nh = sha256_hex(new)
-                devs[nh] = dict({k: v for k, v in dev.items() if k in ("uid", "ua", "label", "via")}, created=now, last_seen=now)
-                dev.update(rotated_to=nh, grace_until=now + ROTATE_GRACE, rotated_token=new, last_seen=now)
-                for r in self.store.data.get("push", {}).values():
-                    if r.get("device_hash") == h:  # notifications follow the device
-                        r["device_hash"] = nh
-                self.store.save()
-                return dev["uid"], nh, new
-            if now - seen > DEVICE_TOUCH:
-                dev["last_seen"] = now
-                self.store.save()
-            return dev["uid"], h, None
+            res, alarm = self._device_auth(h)
+        if alarm:  # outside the lock: the Telegram call must not hold the store
+            self.spawn(self.device_theft_notice, *alarm)
+        return res
+
+    def device_theft_notice(self, uid, label, h8):
+        log("device session ended: an old token was used again (%s %s)" % (label, h8))
+        try:
+            self.tg.send(uid, "⚠️ " + _t("The session of device %s ended: the old token was used again. If it was not you, use «Sign out everywhere» in /devices.") % label)
+        except Exception as e:
+            log("theft notice failed: %s" % type(e).__name__)
+
+    def _device_auth(self, h):
+        """Under store.lock. -> ((uid, hash, new token | None) | None, (uid, label, hash[:8]) when a reused old token ended a chain)."""
+        devs = self.store.data.get("devices", {})
+        now = self.clock()
+        self.device_sweep(now)
+        dev = devs.get(h)
+        if not isinstance(dev, dict) or dev.get("uid") not in self.cfg.allowed:
+            return None, None
+        created, seen = dev.get("created"), dev.get("last_seen")
+        if not isinstance(created, (int, float)) or not isinstance(seen, (int, float)) or now - seen > DEVICE_TTL:
+            self.remove_device(h)
+            return None, None
+        if now - dev.get("chain_created", created) > DEVICE_MAX_AGE:  # a plain expiry, not theft
+            self.remove_chain(h)
+            return None, None
+        nxt = dev.get("rotated_to")
+        if nxt:
+            if now <= dev.get("grace_until", 0) and nxt in devs:
+                g = self._grace.get(h)
+                # no token in memory (the process restarted inside the window): refuse, the chain stays
+                return ((dev["uid"], nxt, g[0]) if g and now <= g[1] else None), None
+            alarm = (dev["uid"], dev.get("label") or "", h[:8])
+            self.remove_chain(h)
+            return None, alarm
+        if now - created > ROTATE_AFTER:
+            new = secrets.token_urlsafe(32)
+            nh = sha256_hex(new)
+            devs[nh] = dict({k: v for k, v in dev.items() if k in ("uid", "ua", "label", "via")}, created=now, last_seen=now,
+                            chain_created=dev.get("chain_created", created))
+            dev.update(rotated_to=nh, grace_until=now + ROTATE_GRACE, last_seen=now)
+            self._grace[h] = (new, now + ROTATE_GRACE)
+            for r in self.store.data.get("push", {}).values():
+                if r.get("device_hash") == h:  # notifications follow the device
+                    r["device_hash"] = nh
+            self.store.save()
+            return (dev["uid"], nh, new), None
+        if now - seen > DEVICE_TOUCH:
+            dev["last_seen"] = now
+            self.store.save()
+        return (dev["uid"], h, None), None
 
     def device_sweep(self, now):
         """Forgets the plain new token once its window is over, old replaced records after ROTATE_TOMB, idle ones after DEVICE_TTL."""
         changed = False
         devs = self.store.data.get("devices", {})
+        for h in [h for h, g in self._grace.items() if now > g[1]]:
+            self._grace.pop(h, None)
         for h, d in list(devs.items()):
             if not isinstance(d, dict):
                 continue
-            if d.get("rotated_token") and now > d.get("grace_until", 0):
+            if "rotated_token" in d:  # an older build kept it in state.json
                 d.pop("rotated_token", None)
                 changed = True
             seen = d.get("last_seen")
@@ -12503,8 +12531,9 @@ class Bot:
 
     def devices_view(self, uid):
         now = self.clock()
-        devs = sorted(((h, d) for h, d in self.store.data.get("devices", {}).items()
-                       if d["uid"] == uid and not d.get("rotated_to")), key=lambda t: -t[1]["last_seen"])
+        with self.store.lock:
+            devs = sorted(((h, d) for h, d in self.store.data.get("devices", {}).items()
+                           if d["uid"] == uid and not d.get("rotated_to")), key=lambda t: -t[1]["last_seen"])
         if not devs:
             return _t("No devices. Add one: /pwa"), {"inline_keyboard": []}
         lines = [_t("App devices:")]

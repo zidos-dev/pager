@@ -3,6 +3,7 @@ import os
 import sys
 import time
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -52,7 +53,7 @@ class Rotation(unittest.TestCase):
         self.assertEqual(st, 200)
         self.assertTrue(new)
         self.assertEqual(self.get(new), (200, None))
-        self.e.t["v"] += 30  # inside the 60 s window: the old one still works and gets the same answer, no third record
+        self.e.t["v"] += 20  # inside the 30 s window: the old one still works and gets the same answer, no third record
         self.assertEqual(self.get(tok), (200, new))
         self.assertEqual(len(self.devs), 2)
         self.assertEqual(self.devs[cc.sha256_hex(new)]["label"], self.devs[cc.sha256_hex(tok)]["label"])
@@ -67,14 +68,18 @@ class Rotation(unittest.TestCase):
         self.assertEqual(self.get(new)[0], 401)
         self.assertEqual(self.devs, {})
 
-    def test_plain_new_token_is_not_kept_after_the_window(self):
+    def test_new_token_in_the_window_lives_in_memory_only(self):
         tok = self.login()
         self.e.t["v"] += cc.ROTATE_AFTER + 1
-        self.get(tok)
-        self.assertIn("rotated_token", self.devs[cc.sha256_hex(tok)])
-        self.e.t["v"] += cc.ROTATE_GRACE + 1
-        self.get(self.login())
+        new = self.get(tok)[1]
+        with open(self.e.bot.store.path, encoding="utf-8") as f:
+            self.assertNotIn(new, f.read())
         self.assertNotIn("rotated_token", self.devs[cc.sha256_hex(tok)])
+        self.assertEqual(cc.ROTATE_GRACE, 30)
+        self.e.bot._grace.clear()  # the process restarted inside the window: no token to hand out, but no theft verdict
+        self.e.t["v"] += 10
+        self.assertEqual(self.get(tok)[0], 401)
+        self.assertEqual(self.get(new)[0], 200)  # the chain stays: the client may already hold the new token
 
     def test_push_subscription_follows_the_device(self):
         tok = self.login()
@@ -123,3 +128,74 @@ class Rotation(unittest.TestCase):
         self.get(tok)
         text, markup = self.e.bot.devices_view(1)
         self.assertEqual(sum(1 for r in markup["inline_keyboard"] for b in r if b["callback_data"].startswith("dvx:")), 1)
+
+    # -- audit follow-ups
+    def test_theft_leaves_a_log_line_and_a_telegram_message_without_the_token(self):
+        tok = self.login()
+        self.e.t["v"] += cc.ROTATE_AFTER + 1
+        new = self.get(tok)[1]
+        self.e.t["v"] += cc.ROTATE_GRACE + 1
+        self.e.tg.calls.clear()
+        lines = []
+        with mock.patch.object(cc, "log", lambda m: lines.append(m)):
+            self.assertEqual(self.get(tok)[0], 401)
+        sent = self.e.tg.of("sendMessage")
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(sent[0]["chat_id"], 1)
+        self.assertIn("iPhone", sent[0]["text"])
+        self.assertIn("Выйти", sent[0]["text"])
+        log_text = "\n".join(lines)
+        self.assertIn(cc.sha256_hex(tok)[:8], log_text)
+        for secret in (tok, new, cc.sha256_hex(tok), cc.sha256_hex(new)):
+            self.assertNotIn(secret, sent[0]["text"] + log_text)
+
+    def test_telegram_failure_does_not_break_the_request(self):
+        tok = self.login()
+        self.e.t["v"] += cc.ROTATE_AFTER + 1
+        self.get(tok)
+        self.e.t["v"] += cc.ROTATE_GRACE + 1
+        with mock.patch.object(self.e.tg, "send", side_effect=cc.TGError("down")):
+            self.assertEqual(self.get(tok)[0], 401)
+
+    def test_plain_expiry_and_sign_out_send_no_message(self):
+        tok = self.login()
+        self.e.tg.calls.clear()
+        self.e.t["v"] += 31 * 86400
+        self.assertEqual(self.get(tok)[0], 401)
+        self.assertEqual(self.e.tg.of("sendMessage"), [])
+
+    def test_chain_has_an_absolute_180_days(self):
+        tok = self.login()
+        for day in range(179):
+            self.e.t["v"] += 86400
+            st, new = self.get(tok)
+            self.assertEqual(st, 200, day)
+            tok = new or tok
+        self.e.t["v"] += 2 * 86400
+        self.e.tg.calls.clear()
+        self.assertEqual(self.get(tok)[0], 401)
+        self.assertEqual(self.devs, {})
+        self.assertEqual(self.e.tg.of("sendMessage"), [])  # an expiry, not theft
+
+    def test_tg_cap_evicts_by_last_seen(self):
+        toks = []
+        for _ in range(cc.TG_DEVICES_MAX):
+            self.e.t["v"] += 400
+            toks.append(self.w.req("POST", "/api/tg/session", {})[1]["device_token"])
+        self.e.t["v"] += 400
+        st, new = self.get(toks[0])  # the first one is in use now (and rotated: it is an hour old)
+        self.assertEqual(st, 200)
+        self.e.t["v"] += 400
+        fresh = self.w.req("POST", "/api/tg/session", {})[1]["device_token"]
+        self.assertEqual(self.get(new or toks[0])[0], 200)
+        self.assertEqual(self.get(toks[1])[0], 401)  # the idlest went
+        self.assertEqual(self.get(fresh)[0], 200)
+
+    def test_devices_button_survives_a_rotation(self):
+        tok = self.login()
+        shown = next(h for h in self.devs if True)
+        self.e.t["v"] += cc.ROTATE_AFTER + 1
+        new = self.get(tok)[1]
+        self.e.bot.handle_update(self.e.cb("dvx:" + shown[:16], mid=44))
+        self.assertEqual(self.devs, {})
+        self.assertEqual(self.get(new)[0], 401)
