@@ -2998,8 +2998,8 @@ class InitDataTests(unittest.TestCase):
         self.assertIsNone(cc.verify_init_data(make_init_data(auth_date=now, bad_hash=True), TOKEN, now))
         self.assertIsNone(cc.verify_init_data(make_init_data(auth_date=now, drop_hash=True), TOKEN, now))
         self.assertIsNone(cc.verify_init_data(make_init_data(token="чужой", auth_date=now), TOKEN, now))
-        self.assertIsNone(cc.verify_init_data(make_init_data(auth_date=now - 24 * 3600 - 5), TOKEN, now))
-        self.assertIsNotNone(cc.verify_init_data(make_init_data(auth_date=now - 23 * 3600), TOKEN, now))
+        self.assertIsNone(cc.verify_init_data(make_init_data(auth_date=now - 3600 - 5), TOKEN, now))
+        self.assertIsNotNone(cc.verify_init_data(make_init_data(auth_date=now - 59 * 60), TOKEN, now))
         self.assertIsNone(cc.verify_init_data(make_init_data(auth_date=now + 3600), TOKEN, now))
         self.assertIsNone(cc.verify_init_data("", TOKEN, now))
         self.assertIsNone(cc.verify_init_data("a=1&a=2&hash=x", TOKEN, now))
@@ -5238,7 +5238,7 @@ class WebFilesTests(unittest.TestCase):
         self.assertEqual(self.w.req("GET", "/f/" + urllib.parse.quote("мусор"), auth=False)[0], 403)
         # токен на запрещённый путь (даже с верной подписью) не отдаёт файл
         secret = write_file(os.path.join(self.home, ".ssh", "id_rsa"), b"KEY")
-        tok = cc.make_file_token(secret, e.cfg.token, e.bot.clock())
+        tok = cc.make_file_token(secret, e.bot.file_key(), e.bot.clock())
         self.assertEqual(self.w.req("GET", "/f/" + tok, auth=False)[0], 403)
         # выдача токена: запрещённые пути и отсутствие авторизации
         self.assertEqual(self.w.req("GET", "/api/file?path=" + urllib.parse.quote(secret))[0], 403)

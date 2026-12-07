@@ -1865,6 +1865,8 @@ UPLOAD_FILES_MAX = 10
 UPLOAD_TOTAL_MAX = 100 * 1024 * 1024
 UPLOAD_MAX = UPLOAD_TOTAL_MAX + 1024 * 1024  # the multipart body is slightly larger than the files themselves
 FILE_TOKEN_TTL = 600
+INIT_DATA_MAX_AGE = 3600  # s: Telegram initData older than this is refused (the mini-app must be opened again)
+CONFIRM_TTL = 300  # s: a dangerous mini-app action waits this long for «Allow» in the owner's private chat
 FILES_PER_REPLY = 6
 ABS_ROOTS = ("/var/tmp", "/tmp")  # the other roots are counted from the home directory
 FORBID_DIR_NAMES = {"secrets", "secret", "private", "credentials", ".git"}
@@ -2576,7 +2578,7 @@ def parse_history(data, limit=HISTORY_LIMIT, home=None, sidechain=False):
     return out[-limit:]
 
 
-def verify_init_data(init_data, token, now, max_age=24 * 3600):
+def verify_init_data(init_data, token, now, max_age=INIT_DATA_MAX_AGE):
     """Validates Telegram.WebApp.initData by the algorithm from the Telegram docs. -> user dict or None."""
     try:
         pairs = urllib.parse.parse_qsl(init_data or "", keep_blank_values=True)
@@ -11953,10 +11955,19 @@ class Bot:
         ok = file_ok(raw_path, self.cfg.home)
         if not ok:
             return 403, {"error": "forbidden"}
-        return 200, {"url": "/f/" + make_file_token(ok[0], self.cfg.token, self.clock())}
+        return 200, {"url": "/f/" + make_file_token(ok[0], self.file_key(), self.clock())}
+
+    def file_key(self):
+        """The key of /f/ links: its own random value in the state, so a leaked link-signing key is not the bot token."""
+        with self.store.lock:
+            key = self.store.data.get("file_key")
+            if not isinstance(key, str) or len(key) != 64:
+                key = self.store.data["file_key"] = secrets.token_bytes(32).hex()
+                self.store.save()
+            return key
 
     def file_for_token(self, token):
-        path = parse_file_token(token, self.cfg.token, self.clock())
+        path = parse_file_token(token, self.file_key(), self.clock())
         if not path or not file_ok(path, self.cfg.home):  # the filter is checked again when serving
             return None
         return path
