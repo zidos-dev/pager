@@ -12863,7 +12863,7 @@ class Bot:
         if isinstance(opt, bool) or not isinstance(opt, int) or not 1 <= opt <= 9:
             return 400, {"ok": False, "code": "bad", "error": _t("No such option")}
         if is_sdk(sid):
-            return self.api_perm_sdk(sid, opt, body.get("req"))
+            return self.api_perm_sdk(sid, opt, body.get("req"), uid)
         if is_herdr(sid):
             return 200, {"ok": False, "code": "error", "error": _t("Not available for herdr agents")}
         label = body.get("label")
@@ -12894,8 +12894,8 @@ class Bot:
             return 200, {"ok": False, "code": "error", "error": _t("The key was not pressed.")}
         return 200, {"ok": True, "perm": tmux_perm_view(payload) if payload else None}
 
-    def api_perm_sdk(self, sid, opt, req):
-        """Not under api_lock: the runner call may take a while."""
+    def api_perm_sdk(self, sid, opt, req, uid=None, confirmed=False):
+        """Not under api_lock: the runner call may take a while. opt 4 (everywhere) with a uid waits for «Allow» in Telegram."""
         if opt not in (1, 2, 3, 4):
             return 400, {"ok": False, "code": "bad", "error": _t("No such option")}
         pend = self.perm_pending(sid)
@@ -12920,6 +12920,11 @@ class Bot:
             return 200, {"ok": False, "code": "error", "error": sdk_err_text(e)}
         if opt == 4 and not rule:
             return 400, {"ok": False, "code": "bad", "error": _t("No such option")}
+        if opt == 4 and not confirmed:  # a durable grant from the mini-app asks the owner in Telegram first
+            if uid is None:
+                return 400, {"ok": False, "code": "bad", "error": _t("No such option")}
+            return self.confirm_request(uid, "allow +: %s\n%s (%s)" % (short(rule, 200), short(self.session_name(sid), 60), sid),
+                                        lambda: self.api_perm_sdk(sid, 4, req, uid, True))
         decision = {1: "allow", 2: "always", 3: "deny", 4: "allow"}[opt]
         try:
             if opt == 4 and not self.sdk_everywhere(sid, req, rule):

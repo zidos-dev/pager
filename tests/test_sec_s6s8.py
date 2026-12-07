@@ -11,7 +11,52 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, ".."))
 import zidos_pager as cc  # noqa: E402
-from test_zidos_pager import TOKEN, WebEnv, make_init_data  # noqa: E402
+from test_zidos_pager import SID, TOKEN, FakeSdk, WebEnv, make_init_data, perm_req, sdk_env  # noqa: E402
+
+
+class EverywhereCard(unittest.TestCase):
+    """The mini-app's «Everywhere» (option 4) writes a durable allow rule: it waits for «Allow» in Telegram."""
+
+    def setUp(self):
+        self.fake = FakeSdk(self)
+        self.fake.sessions[SID] = self.fake.session(state="blocked", pending=[perm_req()])
+        self.e = sdk_env(self, self.fake)
+        self.path = cc.perms_path(self.e.cfg)
+        self.e.tg.calls.clear()
+
+    def rules(self):
+        return cc.perms_read(self.path)["sessions"]["allow"]
+
+    def ask(self):
+        st, obj = self.e.bot.api_perm(1, SID, {"option": 4, "req": "r-00000001"})
+        self.assertEqual(st, 202)
+        self.assertEqual(self.rules(), [])
+        self.assertEqual(self.fake.calls("session.answer"), [])
+        self.assertIn("allow +: Bash(ls:*)", json.dumps(self.e.tg.of("sendMessage")[-1], ensure_ascii=False))
+        return obj["confirm"]
+
+    def test_allow_writes_the_rule_and_answers(self):
+        cid = self.ask()
+        self.e.bot.handle_update(self.e.cb("cf:%s:y" % cid))
+        self.assertEqual(self.rules(), ["Bash(ls:*)"])
+        self.assertEqual([p["decision"] for p in self.fake.calls("session.answer")], ["allow"])
+
+    def test_deny_does_nothing(self):
+        cid = self.ask()
+        self.e.bot.handle_update(self.e.cb("cf:%s:n" % cid))
+        self.assertEqual(self.rules(), [])
+        self.assertEqual(self.fake.calls("session.answer"), [])
+
+    def test_closed_request_is_refused_after_allow(self):
+        cid = self.ask()
+        self.fake.sessions[SID]["pending"] = []
+        self.e.bot.handle_update(self.e.cb("cf:%s:y" % cid))
+        self.assertEqual(self.rules(), [])
+        self.assertEqual(self.fake.calls("session.answer"), [])
+
+    def test_one_time_options_need_no_confirmation(self):
+        self.assertEqual(self.e.bot.api_perm(1, SID, {"option": 1, "req": "r-00000001"})[0], 200)
+        self.assertEqual(self.rules(), [])
 
 
 class S6(unittest.TestCase):

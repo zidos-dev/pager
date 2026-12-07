@@ -12192,7 +12192,7 @@ class EverywhereTests(unittest.TestCase):
             self.assertEqual(e.bot.api_session(1, SID)["perm"]["everywhere"], "Bash(ls:*)")
             self.assertEqual(suggest.call_args.args, ("Bash", {"command": "ls -la"}, "/work/proj"))
             e.bot.known[SID]["cwd"] = ""
-            st, obj = e.bot.api_perm(1, SID, {"option": 4, "req": "r-00000001"})
+            st, obj = e.bot.api_perm_sdk(SID, 4, "r-00000001", 1, True)  # past the Telegram confirmation (tests/test_sec_s6s8.py)
             self.assertEqual((st, obj["ok"]), (200, True))
             self.assertEqual(suggest.call_args.args[-1], "/work/proj")
         saved = cc.perms_read(path)
@@ -12203,7 +12203,7 @@ class EverywhereTests(unittest.TestCase):
     def test_write_failure_never_answers_allow(self):
         fake, e = self.env()
         with mock.patch.object(cc, "perms_write", side_effect=OSError("disk")):
-            st, obj = e.bot.api_perm(1, SID, {"option": 4})
+            st, obj = e.bot.api_perm_sdk(SID, 4, None, 1, True)
             self.assertFalse(obj["ok"])
             e.bot.sdk_show_perm(SID, perm_req())
             msg = [p for p in e.tg.of("sendMessage") if "🔐" in p["text"]][-1]
@@ -12224,7 +12224,7 @@ class EverywhereTests(unittest.TestCase):
             else:
                 cc.perms_write(path, {"sessions": {"allow": ["Tool%d" % i for i in range(100)]}})
             before = cc.perms_read(path)
-            self.assertFalse(e.bot.api_perm(1, SID, {"option": 4})[1]["ok"])
+            self.assertFalse(e.bot.api_perm_sdk(SID, 4, None, 1, True)[1]["ok"])
             e.bot.handle_update(e.cb(buttons(msg["reply_markup"])[2]["callback_data"], mid=77))
             self.assertEqual(cc.perms_read(path), before)
             self.assertEqual(fake.calls("session.answer"), [])
@@ -12242,7 +12242,7 @@ class EverywhereTests(unittest.TestCase):
                 raise PermissionError("policy unreadable")
             return real_open(name, *args, **kw)
         with mock.patch("builtins.open", side_effect=unreadable), mock.patch.object(cc, "perms_write") as write:
-            self.assertFalse(e.bot.api_perm(1, SID, {"option": 4})[1]["ok"])
+            self.assertFalse(e.bot.api_perm_sdk(SID, 4, None, 1, True)[1]["ok"])
             e.bot.handle_update(e.cb(buttons(msg["reply_markup"])[2]["callback_data"], mid=77))
             st, obj = e.bot.api_dispatch(1, "POST", "/api/perms", {"target": "chat", "mode": "edits"})
             self.assertEqual((st, obj["ok"]), (500, False))
