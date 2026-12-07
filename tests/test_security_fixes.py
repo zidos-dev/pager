@@ -156,10 +156,11 @@ class DevHeaderTests(unittest.TestCase):
     def test_dev_bypass_refused_with_empty_proxy_headers(self):  # L8
         w = WebEnv(self)
         w.e.bot.cfg.webapp_dev = True
-        ok = raw(w.srv.port, b"GET /api/sessions HTTP/1.1\r\nHost: x\r\nX-Dev: 1\r\nConnection: close\r\n\r\n")
+        host = b"127.0.0.1:%d" % w.srv.port
+        ok = raw(w.srv.port, b"GET /api/sessions HTTP/1.1\r\nHost: " + host + b"\r\nX-Dev: 1\r\nConnection: close\r\n\r\n")
         self.assertIn(b" 200 ", ok.split(b"\r\n")[0])
         for hdr in (b"Cf-Connecting-Ip: ", b"Cf-Ray: ", b"Cf-Ray: \r\nCf-Ray: x"):
-            r = raw(w.srv.port, b"GET /api/sessions HTTP/1.1\r\nHost: x\r\nX-Dev: 1\r\n" + hdr + b"\r\nConnection: close\r\n\r\n")
+            r = raw(w.srv.port, b"GET /api/sessions HTTP/1.1\r\nHost: " + host + b"\r\nX-Dev: 1\r\n" + hdr + b"\r\nConnection: close\r\n\r\n")
             self.assertIn(b" 401 ", r.split(b"\r\n")[0], hdr)
 
 

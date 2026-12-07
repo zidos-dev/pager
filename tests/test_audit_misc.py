@@ -86,10 +86,10 @@ class LoginLimitTests(unittest.TestCase):  # S22
             for i in range(5):
                 self.assertEqual(e.bot.api_login("9.9.9.%d" % i, "nope")[0], 401)
             save.assert_not_called()
-        self.assertEqual(len(e.bot.login_attempts), 5)
+        self.assertEqual(len(e.bot.login_attempts), 6)  # 5 keys + the global "*" counter
         now[0] += 61
         e.bot.api_login("8.8.8.8", "nope")
-        self.assertEqual(list(e.bot.login_attempts), ["8.8.8.8"])
+        self.assertEqual(sorted(e.bot.login_attempts), ["*", "8.8.8.8"])
 
 
 class AskCacheTests(unittest.TestCase):  # S23

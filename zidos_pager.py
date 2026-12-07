@@ -1920,8 +1920,118 @@ def resolve_user_path(raw, home):
     return os.path.normpath(raw)
 
 
-def file_ok(raw, home):
-    """Is the path allowed to be sent to the owner? -> (normalized path, size) or None."""
+# fail-closed by content: text (no NUL anywhere: a text prefix cannot hide an archive) is scanned whole and refused over SEND_TEXT_MAX; binary goes out only
+# as a known media/document type (an archive cannot be scanned, so it is refused)
+SEND_TEXT_MAX = 2 * 1024 * 1024
+_ftyp = lambda h: h[4:8] == b"ftyp"  # noqa: E731
+_riff = lambda kind: (lambda h: h[:4] == b"RIFF" and h[8:12] == kind)  # noqa: E731
+_ogg, _mp3 = (lambda h: h[:4] == b"OggS"), (lambda h: h[:3] == b"ID3" or (h[:1] == b"\xff" and h[1:2] >= b"\xe0"))
+# media/document types go out only when the magic bytes match the extension (anything else is scanned as text)
+_SIG = {".png": lambda h: h[:4] == b"\x89PNG", ".jpg": lambda h: h[:3] == b"\xff\xd8\xff", ".gif": lambda h: h[:4] == b"GIF8",
+        ".webp": _riff(b"WEBP"), ".bmp": lambda h: h[:2] == b"BM", ".ico": lambda h: h[:4] == b"\0\0\1\0",
+        ".pdf": lambda h: h[:5] == b"%PDF-", ".webm": lambda h: h[:4] == b"\x1a\x45\xdf\xa3", ".wav": _riff(b"WAVE"),
+        ".mp3": _mp3, ".flac": lambda h: h[:4] == b"fLaC", **dict.fromkeys((".ogg", ".oga", ".opus"), _ogg),
+        **dict.fromkeys((".mp4", ".mov", ".m4v", ".m4a", ".heic"), _ftyp)}
+_SIG[".jpeg"] = _SIG[".jpg"]
+SECRET_CONTENT_RE = re.compile(
+    r"-----BEGIN [A-Z ]*PRIVATE KEY-----|-----BEGIN PGP PRIVATE KEY BLOCK-----|(?<![\w-])sk-[A-Za-z0-9_-]{16,}"
+    r"|(?<![\w-])sk-ant-|xox[abposr]-|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}"
+    r"|(?<!\d)\d{8,10}:[\w-]{35}(?![\w-])|[sr]k_live_[A-Za-z0-9]{16,}|glpat-[A-Za-z0-9_-]{20,}"
+    r"|github_pat_[A-Za-z0-9_]{20,}"
+    # key = value: a quoted value (not a ${placeholder}), or a bare one that is not a call/subscript
+    # (`password = getpass.getpass()`) and not a code reference (`api_key = settings.api_key_value`)
+    r"|\"?(?:api[_-]?key|secret|token|password|passwd|client[_-]?secret|private[_-]?key|aws_secret_access_key)\"?\s*[:=]\s*"
+    r"(?:[\"'](?!\$\{)[^\s\"']{8,}"
+    # a code reference is letters/_/. only: a digit (JWT, random key) keeps it a secret
+    r"|(?![^\s\"']*[(\[])(?![A-Za-z_](?=[A-Za-z_.]*[_.])[A-Za-z_.]*(?=[\s,;)}]|\Z))[^\s\"']{8,})",
+    re.I)
+_SECRET_B = re.compile(SECRET_CONTENT_RE.pattern.encode(), re.I)
+# the UTF-16 pass (NULs dropped) glues neighbours to the key: no word-boundary lookbehind for sk-
+_SECRET_B16 = re.compile(SECRET_CONTENT_RE.pattern.replace(r"(?<![\w-])", "").encode(), re.I)
+
+
+def _scan_content(data, ext):
+    """True = must not be sent. data: the bytes of the file. A media type is accepted only if its magic bytes
+    match the extension (then scanned whole, up to FILE_MAX); anything else is text: no NUL anywhere, up to
+    SEND_TEXT_MAX. The scan covers ASCII/UTF-8 and (NULs dropped) UTF-16 of either byte order."""
+    sig = _SIG.get(ext)
+    head = data[:8192]
+    if sig is not None and not sig(head):
+        return True
+    limit = FILE_MAX if sig else SEND_TEXT_MAX
+    if sig is None and b"\0" in data:
+        return True
+    if len(data) > limit:
+        return True
+    if ext == ".pdf":  # keys inside FlateDecode streams
+        for m in re.finditer(rb"stream\r?\n(.*?)endstream", data, re.S):
+            try:
+                data += zlib.decompressobj().decompress(m.group(1), 8 * 1024 * 1024)
+            except zlib.error:
+                pass
+    return bool(_SECRET_B.search(data) or (b"\0" in data and _SECRET_B16.search(data.replace(b"\0", b""))))
+
+
+GROUP_FILE_MAX = 20 * 1024 * 1024  # a file posted to a group
+
+
+class _Snap(io.BytesIO):
+    """The scanned bytes of a file (what is sent is exactly what was scanned); nlink is from the same descriptor."""
+    nlink = 1
+
+    @property
+    def size(self):
+        return self.getbuffer().nbytes
+
+
+def _open_beneath(rp):
+    """fd of the real path rp opened component by component from «/» with O_NOFOLLOW: a symlink anywhere is a race."""
+    fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY)
+    parts = [x for x in rp.split("/") if x]
+    try:
+        if not rp.startswith("/") or not parts:
+            raise OSError("not an absolute file path")
+        for i, part in enumerate(parts):
+            child = os.open(part, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+                            | (os.O_DIRECTORY if i < len(parts) - 1 else 0), dir_fd=fd)
+            os.close(fd)
+            fd = child
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def _open_scanned(rp, ext=None):
+    """Open the real path without following links or blocking (FIFO), require our own regular file, read it ONCE and
+    scan those bytes; -> _Snap of the scanned bytes (rewound), or None. The caller must read from this object."""
+    try:
+        fd = _open_beneath(rp)
+        with os.fdopen(fd, "rb") as f:
+            st = os.fstat(f.fileno())  # /tmp is shared with other OS users: only our own files go out
+            if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_size > FILE_MAX:
+                return None
+            data = f.read(FILE_MAX + 1)
+        if len(data) > FILE_MAX or _scan_content(data, (ext if ext is not None else os.path.splitext(rp)[1]).lower()):
+            return None
+        snap = _Snap(data)
+        snap.nlink = st.st_nlink
+        return snap
+    except OSError:
+        return None
+
+
+def _open_group_file(path):
+    """_open_scanned for a group: a single link and at most GROUP_FILE_MAX. -> _Snap or None."""
+    f = _open_scanned(path)
+    if f is not None and (f.nlink != 1 or f.size > GROUP_FILE_MAX):
+        f.close()
+        return None
+    return f
+
+
+def _checked_open(raw, home):
+    """Path allow-list, then _open_scanned. -> (normalized path, file object) or None."""
     p = resolve_user_path(raw, home)
     if not p:
         return None
@@ -1930,12 +2040,22 @@ def file_ok(raw, home):
     if not _allowed_norm(p, homes) or not _allowed_norm(rp, homes):  # a symlink to something forbidden is rejected too
         return None
     try:
-        if not os.path.isfile(rp):
+        if os.lstat(p).st_uid != os.getuid():
             return None
-        size = os.path.getsize(rp)
     except OSError:
         return None
-    return (p, size) if size <= FILE_MAX else None
+    f = _open_scanned(rp)
+    return (p, f) if f else None
+
+
+def file_ok(raw, home):
+    """Is the path allowed to be sent to the owner? -> (normalized path, size) or None. Pre-check: the delivery decision
+    is made by open_file_ok on its own descriptor."""
+    r = _checked_open(raw, home)
+    if not r:
+        return None
+    with r[1] as f:
+        return r[0], f.size
 
 
 PROXY_HEADERS = ("Cf-Connecting-Ip", "X-Forwarded-For", "Cf-Ray")
@@ -1978,28 +2098,13 @@ def open_file_ok(raw, home):
     """file_ok, then open without trusting the path: the real path is checked again, opened with O_NOFOLLOW, and the open
     descriptor must be the file that was checked (same inode/device), a regular file with a single link.
     -> binary file object or None. The caller reads from it, not from the path."""
-    ok = file_ok(raw, home)
-    if not ok:
+    r = _checked_open(raw, home)
+    if not r:
         return None
-    homes = {home.rstrip("/") or "/", os.path.realpath(home)}
-    rp = os.path.realpath(ok[0])
-    fd = None
-    try:
-        if not _allowed_norm(rp, homes):
-            return None
-        before = os.stat(rp)
-        fd = os.open(rp, os.O_RDONLY | os.O_NOFOLLOW)
-        st = os.fstat(fd)
-        if (not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_size > FILE_MAX
-                or (st.st_ino, st.st_dev) != (before.st_ino, before.st_dev)):
-            os.close(fd)
-            return None
-        f, fd = os.fdopen(fd, "rb"), None
-        return f
-    except OSError:
-        if fd is not None:
-            os.close(fd)
+    if r[1].nlink != 1:
+        r[1].close()
         return None
+    return r[1]
 
 
 def file_kind(name):
@@ -2128,6 +2233,8 @@ def parse_multipart(content_type, raw):
 
 LOGIN_TTL = 600
 LOGIN_ATTEMPTS = 5
+LOGIN_GLOBAL_ATTEMPTS = 30  # per minute over all keys
+LOGIN_KEYS_MAX = 1000
 DEVICE_TTL = 90 * 24 * 3600
 DEVICE_MAX_AGE = 180 * 24 * 3600
 DEVICE_TOUCH = 300
@@ -9006,8 +9113,13 @@ class Bot:
                 lines.append(line)
                 continue
             path = os.path.realpath(os.path.join(self.cfg.responder_cwd, m.group(1)))
-            if (path.startswith(docs + os.sep) and path.lower().endswith((".md", ".pdf", ".txt", ".csv"))
-                    and os.path.isfile(path) and os.path.getsize(path) <= 20 * 1024 * 1024):
+            ok = False
+            if path.startswith(docs + os.sep) and path.lower().endswith((".md", ".pdf", ".txt", ".csv")):
+                f = _open_group_file(path)  # same content check as for the owner: no secret-looking text goes to a group
+                if f is not None:
+                    f.close()
+                    ok = True
+            if ok:
                 files.append(path)
             else:
                 lines.append(_t("I cannot send the file %s.") % os.path.basename(m.group(1)))
@@ -9078,7 +9190,10 @@ class Bot:
             for path in files:
                 name = os.path.basename(path)
                 try:
-                    with open(path, "rb") as f:
+                    f = _open_group_file(path)  # re-checked, and the bytes sent are the bytes scanned
+                    if f is None:
+                        raise OSError("file is not allowed")
+                    with f:
                         self.tg_chat.send_document(self.cfg.responder_chat, name, f.read(), thread=thread)
                     self.chat_tail_add(self.chat_name(), _t("[file %s sent]") % name)
                 except (TGError, OSError) as e:
@@ -12016,12 +12131,22 @@ class Bot:
         with self._login_lock:  # handler threads share the dict
             for k in [k for k, v in self.login_attempts.items() if not v or now - v[-1] >= 60]:
                 del self.login_attempts[k]  # the dict must not grow with every address ever seen
+            while len(self.login_attempts) > LOGIN_KEYS_MAX:  # a rotating key cannot grow the dict without bound
+                del self.login_attempts[next(k for k in self.login_attempts if k != "*")]  # never the global counter
+            glob = [t for t in self.login_attempts.get("*", []) if now - t < 60]  # all keys together (the key is spoofable locally)
             tries = [t for t in self.login_attempts.get(ip, []) if now - t < 60]
-            if len(tries) >= LOGIN_ATTEMPTS:
+            # a currently valid token skips the global limit (spam cannot lock the owner out); same hash lookup as before
+            peek = self.store.data.get("logins", {}).get(sha256_hex(token or ""))
+            valid = bool(peek and peek["exp"] >= now and peek["uid"] in self.cfg.allowed)
+            if len(tries) >= LOGIN_ATTEMPTS or (len(glob) >= LOGIN_GLOBAL_ATTEMPTS and not valid):
                 self.login_attempts[ip] = tries
+                self.login_attempts["*"] = glob
                 return 429, {"error": "rate"}
             tries.append(now)
+            if not valid:  # the global counter holds failures only
+                glob.append(now)
             self.login_attempts[ip] = tries
+            self.login_attempts["*"] = glob
         rec = self.store.data.setdefault("logins", {}).pop(sha256_hex(token or ""), None)  # single use
         if not rec or rec["exp"] < now or rec["uid"] not in self.cfg.allowed:
             if rec:  # a token was consumed: that is state; an unknown one changes nothing
@@ -14010,6 +14135,7 @@ class WebServer:
                 self._device = None
                 if (bot.cfg.webapp_dev and self.client_address[0] == "127.0.0.1"
                         and self.headers.get("X-Dev") == "1"
+                        and (self.headers.get("Host") or "").lower() in ("127.0.0.1:%d" % srv.port, "localhost:%d" % srv.port)  # DNS-rebinding fence
                         and not has_proxy_headers(self.headers)
                         and bot.cfg.allowed):
                     return sorted(bot.cfg.allowed)[0]
@@ -14066,11 +14192,15 @@ class WebServer:
                 f = open_file_ok(path, srv.bot.cfg.home)
                 if f is None:
                     return self._json(404, {"error": "not found"})
-                size = os.fstat(f.fileno()).st_size
+                size = f.size
                 with f:
                     name = os.path.basename(path)
                     self.send_response(200)
-                    self.send_header("Content-Type", mimetypes.guess_type(name)[0] or "application/octet-stream")
+                    ctype = mimetypes.guess_type(name)[0] or "application/octet-stream"
+                    if os.path.splitext(name)[1].lower() in (".html", ".htm", ".svg", ".xhtml"):
+                        ctype = "application/octet-stream"  # never an active document on our origin
+                    self.send_header("Content-Type", ctype)
+                    self.send_header("Content-Security-Policy", "sandbox; default-src 'none'")
                     self.send_header("Content-Length", str(size))
                     self.send_header("Content-Disposition",
                                      "attachment; filename*=UTF-8''" + urllib.parse.quote(name))

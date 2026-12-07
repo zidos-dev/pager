@@ -4902,7 +4902,13 @@ class ArchiveTests(unittest.TestCase):
 from datetime import datetime as _dt
 
 
+_MAGIC = {".png": b"\x89PNG", ".jpg": b"\xff\xd8\xff", ".pdf": b"%PDF-", ".gif": b"GIF8", ".mp4": b"\0\0\0\x18ftyp"}
+
+
 def write_file(path, data=b"x"):
+    """The default content of a media/pdf name is its magic (file_ok accepts media only by signature)."""
+    if data == b"x":
+        data = _MAGIC.get(os.path.splitext(path)[1].lower(), data)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "wb") as f:
         f.write(data)
@@ -4926,11 +4932,13 @@ class FilterTests(unittest.TestCase):
         good = write_file(self.h("docs", "a.txt"))
         os.symlink(good, self.h("alias.txt"))
         self.assertIsNotNone(cc.file_ok(self.h("alias.txt"), self.home))
-        big = self.h("big.bin")
+        big = self.h("big.pdf")  # a sendable binary type: this checks the size limit only
         with open(big, "wb") as f:
+            f.write(b"%PDF-")
             f.truncate(cc.FILE_MAX + 1)
         self.assertIsNone(cc.file_ok(big, self.home))
         with open(big, "wb") as f:
+            f.write(b"%PDF-")
             f.truncate(cc.FILE_MAX)
         self.assertIsNotNone(cc.file_ok(big, self.home))
 
@@ -4938,13 +4946,13 @@ class FilterTests(unittest.TestCase):
         for i in range(8):
             write_file(self.h("out", "f%d.txt" % i))
         write_file(self.h(".ssh", "id_rsa"))
-        pdf = write_file(self.h("out", "рапорт.pdf"), b"%PDF")
+        pdf = write_file(self.h("out", "рапорт.pdf"), b"%PDF-")
         text = ("Готово: `%s` и ~/out/f0.txt, ещё %s. Секрет %s, нет файла /nope/x.md, "
                 "ссылка https://example.com/out/f1.txt, папка %s\\n" % (pdf, pdf, self.h(".ssh", "id_rsa"), self.h("out"))
                 + " ".join("~/out/f%d.txt" % i for i in range(8)))
         files = cc.find_files(text, self.home)
         self.assertEqual(len(files), 6)
-        self.assertEqual(files[0], {"path": pdf, "name": "рапорт.pdf", "size": 4, "kind": "pdf"})
+        self.assertEqual(files[0], {"path": pdf, "name": "рапорт.pdf", "size": 5, "kind": "pdf"})
         self.assertEqual([f["name"] for f in files[1:3]], ["f0.txt", "f1.txt"])
         self.assertEqual(len({f["path"] for f in files}), 6)
         self.assertEqual(cc.find_files("нет путей", self.home), [])
@@ -4956,7 +4964,7 @@ class FilterTests(unittest.TestCase):
             self.assertEqual(cc.file_kind(name), kind, name)
 
     def test_history_assistant_entries_carry_files(self):
-        pdf = write_file(self.h("out", "r.pdf"), b"12345")
+        pdf = write_file(self.h("out", "r.pdf"), b"%PDF-")
         data = asst_ts("a1", "Файл: %s" % pdf, "t1") + asst_ts("a2", "без файлов", "t2")
         h = cc.parse_history(data, home=self.home)
         self.assertEqual(h[0]["files"], [{"path": pdf, "name": "r.pdf", "size": 5, "kind": "pdf"}])
@@ -5302,7 +5310,7 @@ class CcSendTests(unittest.TestCase):
         mk(e, "s1", "working", 1, name="Альфа")
         e.bot.list_sessions(True)
         e.bot.ensure_topic(1, "s1")
-        f = write_file(os.path.join(e.cfg.home, "out", "доклад.pdf"), b"%PDF")
+        f = write_file(os.path.join(e.cfg.home, "out", "доклад.pdf"), b"%PDF-")
         r = self.run_script([f, "готовый", "доклад", "--session", "s1"], {"HOME": e.cfg.home, "CC_OUTBOX": box})
         self.assertEqual(r.returncode, 0, r.stderr)
         e.bot.outbox_tick()
@@ -6301,16 +6309,18 @@ class WhitelistTests(unittest.TestCase):
     def test_regular_file_and_size(self):
         write_file(self.h("code", "d", "x.txt"))
         self.assertFalse(self.ok(self.h("code", "d")))
-        big = self.h("code", "big.bin")
+        big = self.h("code", "big.pdf")  # a sendable binary type: this checks the size limit only
         with open(big, "wb") as f:
+            f.write(b"%PDF-")
             f.truncate(cc.FILE_MAX + 1)
         self.assertFalse(self.ok(big))
         with open(big, "wb") as f:
+            f.write(b"%PDF-")
             f.truncate(cc.FILE_MAX)
         self.assertTrue(self.ok(big))
 
     def test_find_files_and_download_recheck(self):
-        good = write_file(self.h("code", "out", "r.pdf"), b"%PDF")
+        good = write_file(self.h("code", "out", "r.pdf"), b"%PDF-")
         bad = write_file(self.h("code", "out", "secrets", "k.txt"), b"S")
         files = cc.find_files("Вот %s и %s и /srv/prod-pg/secrets/x" % (good, bad), self.home)
         self.assertEqual([f["path"] for f in files], [good])
@@ -13813,7 +13823,7 @@ class DeliveryAuditTests(unittest.TestCase):
         e.cfg.outbox_dir = box
         path = os.path.join(e.cfg.home, "note.pdf")
         with open(path, "wb") as f:
-            f.write(b"%PDF")
+            f.write(b"%PDF-")
         with open(os.path.join(box, "req.json"), "w", encoding="utf-8") as f:
             json.dump({"sid": "s1", "path": path, "caption": "", "ts": 1}, f)
         e.tg.errors["sendDocument"] = (lambda p: True, "TimeoutError")
