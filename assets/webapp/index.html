@@ -1675,7 +1675,9 @@ function exchangeTg(){
   })().finally(() => { tgExchange = null; });
   return tgExchange;
 }
-function authH(){ const h = {}; if (deviceToken) h["X-Device-Token"] = deviceToken; else if (initData) h["X-Tg-Init-Data"] = initData; if (DEV) h["X-Dev"] = "1"; return h; }
+function authH(){ const h = {};
+  try{ const s = localStorage.getItem("cc-device"); if (s) deviceToken = s; }catch(e){}  // another tab may have rotated it: an old one after the grace window kills the chain
+  if (deviceToken) h["X-Device-Token"] = deviceToken; else if (initData) h["X-Tg-Init-Data"] = initData; if (DEV) h["X-Dev"] = "1"; return h; }
 async function ccFetch(url, opts){
   const o = Object.assign({}, opts), own = o.headers || {};
   const go = () => { o.headers = Object.assign({}, own, authH()); return fetch(url, o); };
