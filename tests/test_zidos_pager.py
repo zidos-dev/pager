@@ -3678,7 +3678,8 @@ class WebApiTests(unittest.TestCase):
         self.assertEqual(obj["dirs"][0], cc.tilde(e.cfg.default_cwd))
         self.assertIn("/tmp", obj["dirs"])
         st, obj, _ = self.w.req("POST", "/api/new", {"text": "Сделай тесты", "cwd": "/tmp"})
-        self.assertEqual((st, obj), (200, {"ok": True, "id": "abcd1234"}))
+        self.assertEqual(st, 202)  # outside ~/code: the owner confirms in Telegram (audit S8)
+        e.bot.handle_update(e.cb("cf:%s:y" % obj["confirm"]))
         cmd, cwd = [r for r in e.runs if "--bg" in r[0]][-1]
         self.assertEqual((cmd[-1], cwd), ("Сделай тесты", "/tmp"))
         self.assertTrue(e.bot.is_watched("abcd1234"))
@@ -3699,7 +3700,7 @@ class WebApiTests(unittest.TestCase):
         self.assertFalse(obj["exists"])
 
         # POST /api/new with multipart
-        body, ctype = multipart({"text": "Web multipart task", "cwd": "/tmp"},
+        body, ctype = multipart({"text": "Web multipart task"},
                                 files=[("test.txt", b"web test content")])
         st, obj, _ = self.w.req("POST", "/api/new", raw_body=body, headers={"Content-Type": ctype})
         self.assertEqual(st, 200)
@@ -8406,13 +8407,13 @@ class SdkTests(unittest.TestCase):
 
     def test_api_new_model_claude_code(self):
         e = Env(self)
-        code, _ = e.bot.api_new(1, {"text": "t", "cwd": "/tmp", "model": "sonnet"})
+        code, _ = e.bot.api_new(1, {"text": "t", "model": "sonnet"})
         self.assertEqual(code, 200)
         cmd = [r for r in e.runs if "--bg" in r[0]][-1][0]
         self.assertEqual(cmd[1:6], ["--bg", "--agent", "claude", "--model", "sonnet"])
         code, res = e.bot.api_new(1, {"text": "t", "cwd": "/tmp", "model": "glm-5.3"})  # Claude Code takes its own models only
         self.assertEqual((code, res["error"]), (400, "model"))
-        e.bot.api_new(1, {"text": "t", "cwd": "/tmp"})
+        e.bot.api_new(1, {"text": "t"})
         self.assertEqual([r for r in e.runs if "--bg" in r[0]][-1][0][4:6], ["--model", "opus"])
 
     def test_api_dirs_lists_models(self):
@@ -12079,6 +12080,10 @@ class PolicyTests(unittest.TestCase):
         self.assertTrue(w.req("GET", "/api/perms")[1]["group_on"])
         policy = {"target": "sessions", "mode": "all", "allow": [" Read ", "Read"], "deny": ["Bash(rm:*)"]}
         st, obj, _ = w.req("POST", "/api/perms", policy)
+        self.assertEqual(st, 202)  # «all» is confirmed in Telegram (audit S8)
+        w.e.bot.handle_update(w.e.cb("cf:%s:y" % obj["confirm"]))
+        st, obj, _ = w.req("GET", "/api/perms")
+        obj = dict(obj, ok=True); obj.pop("group_on")
         self.assertEqual((st, obj), (200, {"ok": True, "sessions": {"mode": "all", "allow": ["Read"],
                                                                  "deny": ["Bash(rm:*)"]}, "chat": default}))
         self.assertEqual(w.req("POST", "/api/perms", {"target": "chat", "mode": "edits"})[1]["chat"],

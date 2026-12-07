@@ -269,6 +269,21 @@ _RU = {
     "Session screen": "Экран сессии",
     "Sessions": "Сессии",
     "Sign out everywhere": "Выйти везде",
+    "✅ Allow": "✅ Разрешить",
+    "✖ Deny": "✖ Отклонить",
+    "The mini-app asks: %s\nAllow within 5 minutes?": "Мини-приложение просит: %s\nРазрешить в течение 5 минут?",
+    "Could not ask for confirmation in Telegram": "Не удалось запросить подтверждение в Telegram",
+    "Already decided or expired": "Уже решено или время вышло",
+    "Expired or already decided.": "Время вышло или уже решено.",
+    "Denied": "Отклонено",
+    "✖ Denied.": "✖ Отклонено.",
+    "Done": "Готово",
+    "Failed": "Не удалось",
+    "✅ Allowed and done.": "✅ Разрешено и выполнено.",
+    "Allowed, but it failed.": "Разрешено, но не удалось выполнить.",
+    "allow every action of sessions without asking": "разрешить сессиям любые действия без вопросов",
+    "change bots (%s)": "изменить ботов (%s)",
+    "start a session in %s: «%s»": "начать сессию в %s: «%s»",
     "Start with an empty context? The previous conversation stays on disk.":
         "Начать с пустым контекстом? Прежний разговор останется на диске.",
     "Starting in %s…": "Запускаю в %s…",
@@ -6194,6 +6209,7 @@ class Bot:
         self._temp_lock = threading.Lock()
         self._route_lock = threading.Lock()  # All-feed messages are routed one by one
         self._cbl = threading.local()  # the button press being handled in this thread (see popup)
+        self._confirms, self._confirm_lock = {}, threading.Lock()  # id -> a mini-app action waiting for «Allow» (memory only)
         self.topic_deleted = []
         self.tg.on_message = self._log_msg
 
@@ -10473,6 +10489,9 @@ class Bot:
         if act == "bl" and len(parts) == 3:
             self.backlog_press(chat, arg, parts[2])
             return
+        if act == "cf" and len(parts) == 3:
+            self.confirm_press(chat, mid, arg, parts[2])
+            return
         if act == "watch" and arg:
             on = not self.is_watched(arg)
             self.set_watch(chat, arg, on)
@@ -12307,6 +12326,54 @@ class Bot:
                    "The code is single-use and valid for 10 minutes.") % (url, code))
         self.say_temp(chat, text, {"inline_keyboard": [[{"text": _t("Open and sign in"), "url": link}]]}, ttl=LOGIN_TTL)
 
+    def confirm_request(self, uid, desc, run):
+        """A dangerous mini-app action waits for «Allow» in the owner's private chat. -> 202 {"confirm": id}."""
+        now, cid = self.clock(), secrets.token_hex(8)
+        with self._confirm_lock:
+            for k in [k for k, v in self._confirms.items() if v["exp"] < now]:
+                self._confirms.pop(k, None)
+            self._confirms[cid] = {"uid": uid, "exp": now + CONFIRM_TTL, "run": run}
+        mk = {"inline_keyboard": [[{"text": _t("✅ Allow"), "callback_data": "cf:%s:y" % cid},
+                                   {"text": _t("✖ Deny"), "callback_data": "cf:%s:n" % cid}]]}
+        try:
+            self.tg.send(uid, "🔐 " + _t("The mini-app asks: %s\nAllow within 5 minutes?") % desc, mk)
+        except TGError as e:
+            log("confirm notice failed: %s" % e)
+            with self._confirm_lock:
+                self._confirms.pop(cid, None)
+            return 502, {"ok": False, "error": _t("Could not ask for confirmation in Telegram")}
+        return 202, {"ok": False, "confirm": cid}
+
+    def confirm_press(self, chat, mid, cid, answer):
+        with self._confirm_lock:
+            it = self._confirms.pop(cid, None)  # single use, whatever the answer
+        if not it or it["uid"] != chat or it["exp"] < self.clock():
+            self.popup(chat, _t("Already decided or expired"))
+            if mid:
+                self.tg.edit(chat, mid, _t("Expired or already decided."), None)
+            return
+        if answer != "y":
+            self.popup(chat, _t("Denied"))
+            if mid:
+                self.tg.edit(chat, mid, _t("✖ Denied."), None)
+            return
+        try:
+            code, obj = it["run"]()
+            ok = code < 400 and (obj or {}).get("ok", True) is not False
+        except Exception as e:
+            log("confirmed action failed: %s" % type(e).__name__)
+            ok = False
+        self.popup(chat, _t("Done") if ok else _t("Failed"))
+        if mid:
+            self.tg.edit(chat, mid, _t("✅ Allowed and done.") if ok else _t("Allowed, but it failed."), None)
+
+    def sign_out_everywhere(self, uid):
+        """POST /api/devices/logout: removes every device token of this user (the same as «Sign out everywhere» in /devices)."""
+        gone = [h for h, d in self.store.data.get("devices", {}).items() if d["uid"] == uid]
+        for h in gone:
+            self.remove_device(h)
+        return 200, {"ok": True, "count": len(gone)}
+
     def devices_view(self, uid):
         now = self.clock()
         devs = sorted(((h, d) for h, d in self.store.data.get("devices", {}).items() if d["uid"] == uid),
@@ -13123,7 +13190,16 @@ class Bot:
         self.spawn(_worker)
         return sid
 
-    def api_new(self, uid, body):
+    def new_cwd_trusted(self, cwd):
+        """The default folder and anything under ~/code start without asking."""
+        real = os.path.realpath(cwd)
+        for base in (self.cfg.default_cwd, os.path.join(self.cfg.home, "code")):
+            base = os.path.realpath(os.path.expanduser(base))
+            if real == base or real.startswith(base + os.sep):
+                return True
+        return False
+
+    def api_new(self, uid, body, confirmed=False):
         files = []
         if "raw" in body:
             try:
@@ -13171,6 +13247,12 @@ class Bot:
                 return 400, {"ok": False, "error": "model"}
             if sdk and not self.sdk_ready(True):
                 return 400, {"ok": False, "error": _t("The SDK runner is not available")}
+
+        if not confirmed and not self.new_cwd_trusted(cwd):
+            def again():
+                with self.api_lock:
+                    return self.api_new(uid, body, confirmed=True)
+            return self.confirm_request(uid, _t("start a session in %s: «%s»") % (tilde(cwd), short(text, 200)), again)
 
         folder = None
         saved = []
@@ -13230,16 +13312,25 @@ class Bot:
             section, error, _ = perms_clean(body, target == "chat")
             if error:
                 return 200, {"ok": False, **section}
-            try:
-                with perms_lock(path):
-                    policy = perms_read(path, strict=True)
-                    policy[target] = section
-                    perms_write(path, policy)
-            except (OSError, ValueError):
-                return 500, {"ok": False, "error": _t("Could not save the file")}
-            return 200, {"ok": True, **policy}
+            def save():
+                try:
+                    with perms_lock(path):
+                        policy = perms_read(path, strict=True)
+                        policy[target] = section
+                        perms_write(path, policy)
+                except (OSError, ValueError):
+                    return 500, {"ok": False, "error": _t("Could not save the file")}
+                return 200, {"ok": True, **policy}
+            if section["mode"] == "all" and perms_read(path)[target]["mode"] != "all":
+                return self.confirm_request(uid, _t("allow every action of sessions without asking"), save)
+            return save()
+        if parts == ["api", "devices", "logout"]:
+            return self.sign_out_everywhere(uid) if method == "POST" else (405, {"error": "method"})
         if parts[:2] == ["api", "bots"] and len(parts) <= 3:
-            return self.api_bots(method, parts[2] if len(parts) == 3 else "", body)
+            action = parts[2] if len(parts) == 3 else ""
+            if method == "POST" and action in BOTS_ACTIONS:
+                return self.confirm_request(uid, _t("change bots (%s)") % action, lambda: self.api_bots(method, action, body))
+            return self.api_bots(method, action, body)
         if parts == ["api", "archive_done"]:
             if method != "POST":
                 return 405, {"error": "method"}
@@ -13262,7 +13353,7 @@ class Bot:
             if method != "POST":
                 return 405, {"error": "method"}
             with self.api_lock:
-                return self.api_new(uid, body)
+                return self.api_new(uid, body)  # a folder outside ~/code asks the owner inside
         if len(parts) in (3, 4, 5) and parts[1] == "session":
             sid = parts[2]
             known_native = is_native(sid) and (sid in self._codex_runs or self.native.get(sid, self.clock()) is not None)

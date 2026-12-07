@@ -36,11 +36,11 @@ class ModelLabelTests(unittest.TestCase):
     def test_new_session_accepts_fable(self):
         e = base.Env(self)
         for model in ("fable", "claude-fable-5-1", "opus", "sonnet", "haiku"):
-            code, res = e.bot.api_new(1, {"text": "t", "cwd": "/tmp", "model": model})
+            code, res = e.bot.api_new(1, {"text": "t", "model": model})
             self.assertEqual(code, 200, res)
             cmd = [r for r in e.runs if "--bg" in r[0]][-1][0]
             self.assertEqual(cmd[cmd.index("--model") + 1], model)  # the alias goes to the CLI as chosen
-        code, res = e.bot.api_new(1, {"text": "t", "cwd": "/tmp", "model": "glm-5.3"})
+        code, res = e.bot.api_new(1, {"text": "t", "model": "glm-5.3"})
         self.assertEqual((code, res["error"]), (400, "model"))
 
     def test_api_dirs_and_presets_carry_labels(self):

@@ -1016,6 +1016,7 @@ const STR = {
   "done": "Done",
   "viewerAria": "Image viewer",
   "download": "Download",
+  "confirmTg": "Confirm in the bot chat in Telegram: press Allow",
   "authMsg": "Your sign-in has expired — close the mini app and open it again from Telegram",
   "gWait": "Waiting",
   "gWork": "Working",
@@ -1383,6 +1384,7 @@ const STR = {
   "done": "Готово",
   "viewerAria": "Просмотр картинки",
   "download": "Скачать",
+  "confirmTg": "Подтвердите в чате с ботом в Telegram: нажмите «Разрешить»",
   "authMsg": "Вход устарел — закройте и откройте мини-апп заново из Telegram",
   "gWait": "Ждут",
   "gWork": "В работе",
@@ -1668,6 +1670,7 @@ function api(path, body){
     const j = await r.json().catch(() => ({}));
     if (j && j.lang && !appReloading) setLang(j.lang);
     if (!r.ok) throw new Error(j.error || ("HTTP " + r.status));
+    if (r.status === 202 && j.confirm) toast(t("confirmTg"));  // the action waits for Allow in the owner's Telegram chat
     return j;
   })();
   return body ? request : trackBackgroundRequest(request);
@@ -3341,7 +3344,8 @@ async function launch(){
       const fd = new FormData(); fd.append("text", text); if (dir) fd.append("cwd", dir); if (body.model) fd.append("model", body.model); if (body.sdk) fd.append("sdk", "1");
       nAtts.forEach(a => fd.append("file", a.file, a.file.name));
       const res = await fetch("/api/new", {method: "POST", headers: authH(), body: fd}); r = await res.json().catch(() => ({}));
-      if (!res.ok) r = {error: res.status === 401 ? t("authMsg") : r.error || (res.status === 413 ? t("tooBig") : t("notStarted"))};
+      if (res.status === 202) r = {error: t("confirmTg")};
+      else if (!res.ok) r = {error: res.status === 401 ? t("authMsg") : r.error || (res.status === 413 ? t("tooBig") : t("notStarted"))};
     } else r = await api("new", body);
     /* форму чистит следующее открытие: пустая форма в уезжающем экране выглядит сбоем */
     if (r.ok){ haptic("ok"); toast(t("launched")); await loadList(); if (r.id){ settleNav("new"); openSession(r.id); } else pop(); } else toast(r.error || t("notStarted")); }

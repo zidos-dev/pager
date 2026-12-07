@@ -455,7 +455,8 @@ class HttpTests(unittest.TestCase):
         self.assertNotIn("stored", obj["presets"][0])
         for action in ("add", "save", "persona", "remove"):
             st, obj, _ = w.req("POST", "/api/bots/" + action, {"slug": "x"})
-            self.assertEqual((st, obj), (200, {"ok": True}))
+            self.assertEqual(st, 202)  # audit S8: confirmed in Telegram first
+            w.e.bot.handle_update(w.e.cb("cf:%s:y" % obj["confirm"]))
         self.assertEqual([c[0] for c in self.calls], ["add", "save", "persona", "remove"])
         self.assertEqual(w.req("POST", "/api/bots/other", {})[0], 405)
         self.assertEqual(w.req("GET", "/api/bots/add")[0], 405)
