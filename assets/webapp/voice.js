@@ -179,7 +179,7 @@ function onStopped(){
 }
 async function post(blob){
   let r;
-  try{r=await fetch("/api/voice",{method:"POST",headers:headers(),body:blob});}
+  try{r=await(window.ccFetch?window.ccFetch("/api/voice",{method:"POST",body:blob}):fetch("/api/voice",{method:"POST",headers:headers(),body:blob}));}  // ccFetch из index.html: токен и его ротация в одном месте
   catch(e){if(mode==="send")toast(t("net"));reset();return;}
   const j=await r.json().catch(()=>({}));
   if(mode!=="send")return;  // прервали, пока шло распознавание

@@ -5693,12 +5693,14 @@ class PwaLoginTests(unittest.TestCase):
         e.t["v"] += 300
         self.w.req("GET", "/api/sessions", headers=h, auth=False)
         self.assertEqual(e.bot.store.data["devices"][key]["last_seen"], e.t["v"])
-        # отозванный, просроченный (скользящие 90 дней) и устройство чужого пользователя
-        e.t["v"] += 89 * 86400
-        self.assertEqual(self.w.req("GET", "/api/sessions", headers=h, auth=False)[0], 200)  # окно скользит
-        e.t["v"] += 91 * 86400
+        # просроченный (скользящие 30 дней) и устройство чужого пользователя
+        e.t["v"] += 29 * 86400
+        st, _o, r = self.w.req("GET", "/api/sessions", headers=h, auth=False)
+        self.assertEqual(st, 200)  # окно скользит; токен старше часа заменён (см. tests/test_sec_rotate.py)
+        h = {"X-Device-Token": r.getheader("X-Device-Token-New")}
+        e.t["v"] += 31 * 86400
         self.assertEqual(self.w.req("GET", "/api/sessions", headers=h, auth=False)[0], 401)
-        self.assertNotIn(key, e.bot.store.data["devices"])
+        self.assertNotIn(cc.sha256_hex(h["X-Device-Token"]), e.bot.store.data["devices"])
         dev2 = device_login(self.w, e)[1]["device_token"]
         e.bot.store.data["devices"][cc.sha256_hex(dev2)]["uid"] = 999  # uid вне allowed
         self.assertEqual(self.w.req("GET", "/api/sessions", headers={"X-Device-Token": dev2}, auth=False)[0], 401)
@@ -6644,22 +6646,6 @@ class PushHostTests(unittest.TestCase):
         e.bot.push_notify(1, "s1", "x")
         self.assertNotIn(ep, [x[0] for x in e.sent_pushes])
         self.assertNotIn(ep, e.bot.store.data["push"])
-
-
-class DeviceLifetimeTests(unittest.TestCase):
-    def test_absolute_180_days(self):
-        w = WebEnv(self)
-        e = w.e
-        e.cfg.webapp_url_env = "https://x"
-        dev = device_login(w, e)[1]["device_token"]
-        h = {"X-Device-Token": dev}
-        for _ in range(2):  # скользящее окно продлевается...
-            e.t["v"] += 80 * 86400
-            self.assertEqual(w.req("GET", "/api/sessions", headers=h, auth=False)[0], 200)
-        self.assertEqual(w.req("GET", "/api/sessions", headers=h, auth=False)[0], 200)  # 160 суток
-        e.t["v"] += 30 * 86400  # ...но абсолютный срок 180 суток от создания истёк, хотя last_seen свежий
-        self.assertEqual(w.req("GET", "/api/sessions", headers=h, auth=False)[0], 401)
-        self.assertEqual(e.bot.store.data["devices"], {})
 
 
 class LogRedactionTests(unittest.TestCase):

@@ -1659,13 +1659,36 @@ function trackBackgroundRequest(request){
   request.then(() => backgroundRequests.delete(request), () => backgroundRequests.delete(request));
   return request;
 }
+/* Единая точка авторизации: токен устройства (и в Telegram тоже), новый токен из X-Device-Token-New сохраняется сразу,
+   протухший токен в Telegram меняется на свежий initData (обмен /api/tg/session) и запрос повторяется один раз. */
+function saveToken(tok){ deviceToken = tok; try{ localStorage.setItem("cc-device", tok); }catch(e){} }
+let tgExchange = null;
+function exchangeTg(){
+  if (!initData) return Promise.resolve(false);
+  if (!tgExchange) tgExchange = (async () => {
+    try{
+      const r = await fetch("/api/tg/session", {method: "POST", headers: {"X-Tg-Init-Data": initData}, cache: "no-store"});
+      const j = await r.json().catch(() => ({}));
+      if (r.ok && j.device_token){ saveToken(j.device_token); return true; }
+    }catch(e){}
+    return false;
+  })().finally(() => { tgExchange = null; });
+  return tgExchange;
+}
+function authH(){ const h = {}; if (deviceToken) h["X-Device-Token"] = deviceToken; else if (initData) h["X-Tg-Init-Data"] = initData; if (DEV) h["X-Dev"] = "1"; return h; }
+async function ccFetch(url, opts){
+  const o = Object.assign({}, opts), own = o.headers || {};
+  const go = () => { o.headers = Object.assign({}, own, authH()); return fetch(url, o); };
+  let r = await go();
+  if (r.status === 401 && initData && deviceToken){ deviceToken = null; try{ localStorage.removeItem("cc-device"); }catch(e){} if (await exchangeTg()) r = await go(); }
+  const fresh = r.headers.get("X-Device-Token-New");
+  if (fresh && r.status !== 401) saveToken(fresh);
+  return r;
+}
 function api(path, body){
   const h = {"Content-Type": "application/json"};
-  if (initData) h["X-Tg-Init-Data"] = initData;
-  else if (deviceToken) h["X-Device-Token"] = deviceToken;
-  if (DEV) h["X-Dev"] = "1";
   const request = (async () => {
-    const r = await fetch("/api/" + path, {method: body ? "POST" : "GET", headers: h, body: body ? JSON.stringify(body) : undefined, cache: "no-store", signal: body ? undefined : readController.signal});
+    const r = await ccFetch("/api/" + path, {method: body ? "POST" : "GET", headers: h, body: body ? JSON.stringify(body) : undefined, cache: "no-store", signal: body ? undefined : readController.signal});
     if (r.status === 401){ try{ localStorage.removeItem("cc-device"); }catch(e){} throw new Error("auth"); }  // протухший токен не должен пережить перезагрузку
     const j = await r.json().catch(() => ({}));
     if (j && j.lang && !appReloading) setLang(j.lang);
@@ -2680,7 +2703,6 @@ function attEl(a, onRemove){
 }
 /* лимиты сервера: 10 файлов, 50 МБ на файл, 100 МБ вместе */
 const attErr = (have, fs) => { const all = have.concat(fs); return all.length > 10 ? "max10" : fs.some(f => f.size > 50 * 1048576) ? "over50" : all.reduce((n, f) => n + f.size, 0) > 100 * 1048576 ? "over100" : ""; };
-function authH(){ const h = {}; if (initData) h["X-Tg-Init-Data"] = initData; else if (deviceToken) h["X-Device-Token"] = deviceToken; if (DEV) h["X-Dev"] = "1"; return h; }
 function clearAtt(){ if (!atts.length) return; atts.forEach(a => a.url && URL.revokeObjectURL(a.url)); atts = []; renderAtt(); }
 /* миниатюра 112 px (56 × 2) уменьшенным кадром: фото с камеры iPhone (3213×5712) в <img> занимает ~70 МБ и роняет веб-вью —
    черновик пропадал «просто ничего» (владелец 20.10 11:17). Не вышло — плашка с именем файла. */
@@ -2712,10 +2734,9 @@ async function sendDraft(){
   sending = true; $("s-send").disabled = true;
   const sid0 = sess.id, ta = $("s-text"), cap = ta.value.trim(), batch = atts.slice();
   const fd = new FormData(); batch.forEach(a => fd.append("file", a.file, a.file.name)); if (cap) fd.append("caption", cap);
-  const h = authH();
   toast(batch.length > 1 ? t("uploadingN", {n: batch.length}) : t("uploading1", {name: batch[0].file.name}));
   try{
-    const r = await fetch(`/api/session/${encodeURIComponent(sid0)}/upload`, {method: "POST", headers: h, body: fd});
+    const r = await ccFetch(`/api/session/${encodeURIComponent(sid0)}/upload`, {method: "POST", body: fd});
     const j = await r.json().catch(() => ({}));
     if (r.ok && j.ok){
       haptic("ok"); followUntil = Date.now() + 180000;
@@ -3343,7 +3364,7 @@ async function launch(){
     if (newEng === "claude" && nAtts.length){  // с файлами — multipart, как загрузка в сессию
       const fd = new FormData(); fd.append("text", text); if (dir) fd.append("cwd", dir); if (body.model) fd.append("model", body.model); if (body.sdk) fd.append("sdk", "1");
       nAtts.forEach(a => fd.append("file", a.file, a.file.name));
-      const res = await fetch("/api/new", {method: "POST", headers: authH(), body: fd}); r = await res.json().catch(() => ({}));
+      const res = await ccFetch("/api/new", {method: "POST", body: fd}); r = await res.json().catch(() => ({}));
       if (res.status === 202) r = {error: t("confirmTg")};
       else if (!res.ok) r = {error: res.status === 401 ? t("authMsg") : r.error || (res.status === 413 ? t("tooBig") : t("notStarted"))};
     } else r = await api("new", body);
@@ -3558,7 +3579,7 @@ async function doLogin(raw){
   try{
     const r = await fetch("/api/login", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({token: code})});
     const j = await r.json().catch(() => ({}));
-    if (r.ok && j.device_token){ deviceToken = j.device_token; try{ localStorage.setItem("cc-device", deviceToken); }catch(e){} toast(t("loggedIn")); return true; }
+    if (r.ok && j.device_token){ saveToken(j.device_token); toast(t("loggedIn")); return true; }
     show("gate"); $("gate-msg").textContent = r.status === 429 ? t("tooMany") : t("codeExpired");
   }catch(e){ show("gate"); $("gate-msg").textContent = t("noNet"); }
   return false;
@@ -3571,6 +3592,7 @@ async function boot(){
     history.replaceState(null, "", location.pathname);
     if (!(await doLogin(login))) return;
   }
+  if (initData && !deviceToken) await exchangeTg();  // в Telegram: свежий initData -> токен устройства (дальше initData не шлём)
   if (STANDALONE && !deviceToken && !DEV){ show("gate"); return; }
   try{ if (sessionStorage.getItem("cc-att")){ sessionStorage.removeItem("cc-att"); toast(t("attLost")); } }catch(e){}
   show("list"); await loadList();

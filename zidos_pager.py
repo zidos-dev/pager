@@ -2258,9 +2258,12 @@ LOGIN_TTL = 600
 LOGIN_ATTEMPTS = 5
 LOGIN_GLOBAL_ATTEMPTS = 30  # per minute over all keys
 LOGIN_KEYS_MAX = 1000
-DEVICE_TTL = 90 * 24 * 3600
-DEVICE_MAX_AGE = 180 * 24 * 3600
+DEVICE_TTL = 30 * 24 * 3600  # sliding: idle this long and the device token is dead
 DEVICE_TOUCH = 300
+ROTATE_AFTER = 3600  # s: a device token older than this is replaced on the next request (X-Device-Token-New)
+ROTATE_GRACE = 60  # s: the replaced token still works this long, so parallel requests of the client do not get 401
+ROTATE_TOMB = 3 * 24 * 3600  # s: how long a replaced token is remembered (its use after the grace window = theft)
+TG_DEVICES_MAX = 10  # sessions issued for the mini-app (via initData) per user
 PUSH_MAX_FAILS = 5
 PUSH_PAYLOAD_MAX = 3 * 1024
 
@@ -10640,14 +10643,13 @@ class Bot:
             self.cmd_pwa(chat)
         elif act == "dvx" and arg:
             for h in [h for h, d in self.store.data.get("devices", {}).items()
-                      if d["uid"] == chat and h.startswith(arg)]:
-                self.remove_device(h)
+                      if d["uid"] == chat and h.startswith(arg) and not d.get("rotated_to")]:
+                self.remove_chain(h)
             text, markup = self.devices_view(chat)
             if mid:
                 self.tg.edit(chat, mid, text, markup or None)
         elif act == "dvall":
-            for h in [h for h, d in self.store.data.get("devices", {}).items() if d["uid"] == chat]:
-                self.remove_device(h)
+            self.sign_out_everywhere(chat)
             if mid:
                 self.tg.edit(chat, mid, _t("You are signed out on all devices. Add again: /pwa"))
         elif act == "arc" and arg:
@@ -12220,34 +12222,111 @@ class Bot:
             if rec:  # a token was consumed: that is state; an unknown one changes nothing
                 self.store.save()
             return 401, {"error": "login"}
-        device = secrets.token_urlsafe(32)
-        ua = (ua or "")[:120]
-        self.store.data.setdefault("devices", {})[sha256_hex(device)] = {
-            "uid": rec["uid"], "created": now, "last_seen": now, "ua": ua, "label": self.device_label(ua)}
-        self.store.save()
+        with self.store.lock:
+            device = self.issue_device(rec["uid"], ua)
+            self.store.save()
+        return 200, {"ok": True, "device_token": device}
+
+    def issue_device(self, uid, ua, via=None):
+        """A new device record (the caller saves). Only the hash of the token is stored."""
+        now, device, ua = self.clock(), secrets.token_urlsafe(32), (ua or "")[:120]
+        rec = {"uid": uid, "created": now, "last_seen": now, "ua": ua, "label": self.device_label(ua)}
+        if via:
+            rec["via"] = via
+        self.store.data.setdefault("devices", {})[sha256_hex(device)] = rec
+        return device
+
+    def api_tg_session(self, uid, ua):
+        """POST /api/tg/session (X-Tg-Init-Data, younger than 1 h): the mini-app trades it for an ordinary device token."""
+        with self.store.lock:
+            devs = self.store.data.setdefault("devices", {})
+            mine = sorted((d.get("last_seen", 0), h) for h, d in devs.items()
+                          if d.get("uid") == uid and d.get("via") == "tg" and not d.get("rotated_to"))
+            for _, h in mine[:max(0, len(mine) - TG_DEVICES_MAX + 1)]:  # the oldest go: opening the app cannot fill the store
+                self.remove_chain(h, save=False)
+            device = self.issue_device(uid, ua, via="tg")
+            self.store.save()
         return 200, {"ok": True, "device_token": device}
 
     def device_auth(self, token):
-        """X-Device-Token -> (uid, device hash) or None. Sliding expiry, 90 days."""
+        """X-Device-Token -> (uid, device hash, new token or None) or None.
+        Sliding 30 days. After ROTATE_AFTER the token is replaced (the caller sends the new one in X-Device-Token-New);
+        the old one works ROTATE_GRACE more seconds and gets the same answer; after that its use is theft: the whole chain dies."""
         h = sha256_hex(token or "")
-        dev = self.store.data.get("devices", {}).get(h)
-        if not dev or dev["uid"] not in self.cfg.allowed:
-            return None
-        now = self.clock()
-        if now - dev["last_seen"] > DEVICE_TTL or now - dev.get("created", now) > DEVICE_MAX_AGE:
-            self.remove_device(h)
-            return None
-        if now - dev["last_seen"] > DEVICE_TOUCH:
-            dev["last_seen"] = now
-            self.store.save()
-        return dev["uid"], h
+        with self.store.lock:
+            devs = self.store.data.get("devices", {})
+            now = self.clock()
+            self.device_sweep(now)
+            dev = devs.get(h)
+            if not isinstance(dev, dict) or dev.get("uid") not in self.cfg.allowed:
+                return None
+            created, seen = dev.get("created"), dev.get("last_seen")
+            if not isinstance(created, (int, float)) or not isinstance(seen, (int, float)) or now - seen > DEVICE_TTL:
+                self.remove_device(h)
+                return None
+            nxt = dev.get("rotated_to")
+            if nxt:
+                if now <= dev.get("grace_until", 0) and nxt in devs and dev.get("rotated_token"):
+                    return dev["uid"], nxt, dev["rotated_token"]
+                self.remove_chain(h)
+                return None
+            if now - created > ROTATE_AFTER:
+                new = secrets.token_urlsafe(32)
+                nh = sha256_hex(new)
+                devs[nh] = dict({k: v for k, v in dev.items() if k in ("uid", "ua", "label", "via")}, created=now, last_seen=now)
+                dev.update(rotated_to=nh, grace_until=now + ROTATE_GRACE, rotated_token=new, last_seen=now)
+                for r in self.store.data.get("push", {}).values():
+                    if r.get("device_hash") == h:  # notifications follow the device
+                        r["device_hash"] = nh
+                self.store.save()
+                return dev["uid"], nh, new
+            if now - seen > DEVICE_TOUCH:
+                dev["last_seen"] = now
+                self.store.save()
+            return dev["uid"], h, None
 
-    def remove_device(self, h):
+    def device_sweep(self, now):
+        """Forgets the plain new token once its window is over, old replaced records after ROTATE_TOMB, idle ones after DEVICE_TTL."""
+        changed = False
+        devs = self.store.data.get("devices", {})
+        for h, d in list(devs.items()):
+            if not isinstance(d, dict):
+                continue
+            if d.get("rotated_token") and now > d.get("grace_until", 0):
+                d.pop("rotated_token", None)
+                changed = True
+            seen = d.get("last_seen")
+            if isinstance(seen, (int, float)) and now - seen > (ROTATE_TOMB if d.get("rotated_to") else DEVICE_TTL):
+                self.remove_device(h, save=False)
+                changed = True
+        if changed:
+            self.store.save()
+
+    def remove_chain(self, h, save=True):
+        """A device and every token it was rotated from or into (sign-out, theft)."""
+        devs = self.store.data.get("devices", {})
+        chain, todo = set(), [h]
+        while todo:
+            x = todo.pop()
+            if x in chain:
+                continue
+            chain.add(x)
+            nxt = (devs.get(x) or {}).get("rotated_to")
+            if nxt:
+                todo.append(nxt)
+            todo += [k for k, d in devs.items() if isinstance(d, dict) and d.get("rotated_to") == x]
+        for x in chain:
+            self.remove_device(x, save=False)
+        if save:
+            self.store.save()
+
+    def remove_device(self, h, save=True):
         self.store.data.get("devices", {}).pop(h, None)
         push = self.store.data.get("push", {})
         for ep in [ep for ep, r in push.items() if r.get("device_hash") == h]:
             push.pop(ep, None)
-        self.store.save()
+        if save:
+            self.store.save()
 
     # ---- Web Push
     def vapid_key(self):
@@ -12415,15 +12494,17 @@ class Bot:
         with self._confirm_lock:
             for k in [k for k, v in self._confirms.items() if v["uid"] == uid]:
                 self._confirms.pop(k, None)
-        gone = [h for h, d in self.store.data.get("devices", {}).items() if d["uid"] == uid]
-        for h in gone:
-            self.remove_device(h)
-        return 200, {"ok": True, "count": len(gone)}
+        with self.store.lock:  # replaced tokens go too: every chain of this user
+            mine = [(h, d) for h, d in self.store.data.get("devices", {}).items() if d.get("uid") == uid]
+            for h, _ in mine:
+                self.remove_device(h, save=False)
+            self.store.save()
+        return 200, {"ok": True, "count": sum(1 for _, d in mine if not d.get("rotated_to"))}
 
     def devices_view(self, uid):
         now = self.clock()
-        devs = sorted(((h, d) for h, d in self.store.data.get("devices", {}).items() if d["uid"] == uid),
-                      key=lambda t: -t[1]["last_seen"])
+        devs = sorted(((h, d) for h, d in self.store.data.get("devices", {}).items()
+                       if d["uid"] == uid and not d.get("rotated_to")), key=lambda t: -t[1]["last_seen"])
         if not devs:
             return _t("No devices. Add one: /pwa"), {"inline_keyboard": []}
         lines = [_t("App devices:")]
@@ -13333,11 +13414,15 @@ class Bot:
 
         return 200, {"ok": True, "id": sid}
 
-    def api_dispatch(self, uid, method, path, body, device=None):
+    def api_dispatch(self, uid, method, path, body, device=None, via_init=False, ua=""):
         """-> (HTTP code, JSON object)."""
         parts = [x for x in path.split("/") if x]
         if parts[:1] != ["api"]:
             return 404, {"error": "not found"}
+        if parts == ["api", "tg", "session"]:  # only a fresh initData buys a device token
+            if method != "POST":
+                return 405, {"error": "method"}
+            return self.api_tg_session(uid, ua) if via_init else (403, {"error": "initdata"})
         if parts == ["api", "sessions"]:
             return (200, self.api_sessions(uid)) if method == "GET" else (405, {"error": "method"})
         if parts == ["api", "commands"]:
@@ -14276,6 +14361,8 @@ class WebServer:
                 return bad
 
             def _common(self):
+                if getattr(self, "_new_token", None):  # the rotated device token: the client keeps it from now on
+                    self.send_header("X-Device-Token-New", self._new_token)
                 self.send_header("X-Content-Type-Options", "nosniff")
                 self.send_header("Referrer-Policy", "no-referrer")
                 if not getattr(self, "_body_read", True):  # the request body was not fully read — close the connection
@@ -14309,12 +14396,13 @@ class WebServer:
                     return sorted(bot.cfg.allowed)[0]
                 user = verify_init_data(self.headers.get("X-Tg-Init-Data", ""), bot.cfg.token, time.time())
                 if user and user["id"] in bot.cfg.allowed:
+                    self._via_init = True
                     return user["id"]
                 tok = self.headers.get("X-Device-Token")
                 if tok:
                     res = bot.device_auth(tok)
                     if res:
-                        self._device = res[1]
+                        self._device, self._new_token = res[1], res[2]
                         return res[0]
                 return None
 
@@ -14377,6 +14465,8 @@ class WebServer:
                         self.wfile.write(chunk)
 
             def _handle(self, method):
+                self._new_token = None
+                self._via_init = False
                 self._body_read = method != "POST"
                 if self._bad_framing(method):
                     return
@@ -14479,7 +14569,8 @@ class WebServer:
                     if not isinstance(body, dict):
                         return self._json(400, {"error": "bad json"})
                 try:
-                    code, obj = srv.bot.api_dispatch(uid, method, path, body, device=self._device)
+                    code, obj = srv.bot.api_dispatch(uid, method, path, body, device=self._device, via_init=self._via_init,
+                                                  ua=self.headers.get("User-Agent", ""))
                 except Exception as e:
                     log("webapp error: %s" % type(e).__name__)
                     code, obj = 500, {"error": "internal"}
