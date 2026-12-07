@@ -281,9 +281,14 @@ _RU = {
     "Failed": "Не удалось",
     "✅ Allowed and done.": "✅ Разрешено и выполнено.",
     "Allowed, but it failed.": "Разрешено, но не удалось выполнить.",
-    "allow every action of sessions without asking": "разрешить сессиям любые действия без вопросов",
     "change bots (%s)": "изменить ботов (%s)",
-    "start a session in %s: «%s»": "начать сессию в %s: «%s»",
+    "change the %s permission policy:": "изменить политику разрешений (%s):",
+    "Too many requests are waiting for confirmation in Telegram": "Слишком много запросов ждут подтверждения в Telegram",
+    "the bot token changes": "меняется токен бота",
+    "permissions change": "меняются разрешения",
+    "the description changes": "меняется описание",
+    "The policy changed, repeat the request": "Политика изменилась, повторите",
+    "start a session in %s\nmodel: %s, sdk: %s, files: %s\ntask: «%s»": "начать сессию в %s\nмодель: %s, sdk: %s, файлы: %s\nзадание: «%s»",
     "Start with an empty context? The previous conversation stays on disk.":
         "Начать с пустым контекстом? Прежний разговор останется на диске.",
     "Starting in %s…": "Запускаю в %s…",
@@ -1881,6 +1886,7 @@ UPLOAD_TOTAL_MAX = 100 * 1024 * 1024
 UPLOAD_MAX = UPLOAD_TOTAL_MAX + 1024 * 1024  # the multipart body is slightly larger than the files themselves
 FILE_TOKEN_TTL = 600
 INIT_DATA_MAX_AGE = 3600  # s: Telegram initData older than this is refused (the mini-app must be opened again)
+CONFIRM_MAX = 5  # pending confirmations per user
 CONFIRM_TTL = 300  # s: a dangerous mini-app action waits this long for «Allow» in the owner's private chat
 FILES_PER_REPLY = 6
 ABS_ROOTS = ("/var/tmp", "/tmp")  # the other roots are counted from the home directory
@@ -5403,6 +5409,38 @@ def perms_clean(section, chat):
             if rule not in clean[name]:
                 clean[name].append(rule)
     return clean, None, None
+
+
+def perms_widening(old, new):
+    """How the new section asks fewer questions than the old one (the only fields perm_decide reads: allow, deny, mode;
+    ask < edits < all). Any new allow rule counts, whatever else shrinks. -> lines for the owner; empty: narrows or stays."""
+    rank = {m: i for i, m in enumerate(sdk_runner.PERM_MODES)}
+    out = []
+    add = [r for r in new["allow"] if r not in old["allow"]]
+    gone = [r for r in old["deny"] if r not in new["deny"]]
+    if add:
+        out.append("allow +: " + short(", ".join(add), 600))
+    if gone:
+        out.append("deny -: " + short(", ".join(gone), 600))
+    if rank.get(new["mode"], 0) > rank.get(old["mode"], 0):
+        out.append("mode: %s -> %s" % (old["mode"], new["mode"]))
+    return out
+
+
+def bots_summary(action, body):
+    """What a bots change does, for the owner's confirmation: never the token itself."""
+    b = body if isinstance(body, dict) else {}
+    parts = ["slug: " + short(str(b.get("slug") or "-"), 60)]
+    for k in ("model", "engine", "cwd"):
+        if b.get(k):
+            parts.append("%s: %s" % (k, short(str(b[k]), 120)))
+    if b.get("token"):
+        parts.append(_t("the bot token changes"))
+    if b.get("perms"):
+        parts.append(_t("permissions change"))
+    if b.get("about"):
+        parts.append(_t("the description changes"))
+    return _t("change bots (%s)") % action + "\n" + "; ".join(parts)
 
 
 def perms_read(path, strict=False):
@@ -12332,6 +12370,8 @@ class Bot:
         with self._confirm_lock:
             for k in [k for k, v in self._confirms.items() if v["exp"] < now]:
                 self._confirms.pop(k, None)
+            if sum(1 for v in self._confirms.values() if v["uid"] == uid) >= CONFIRM_MAX:
+                return 429, {"ok": False, "error": _t("Too many requests are waiting for confirmation in Telegram")}
             self._confirms[cid] = {"uid": uid, "exp": now + CONFIRM_TTL, "run": run}
         mk = {"inline_keyboard": [[{"text": _t("✅ Allow"), "callback_data": "cf:%s:y" % cid},
                                    {"text": _t("✖ Deny"), "callback_data": "cf:%s:n" % cid}]]}
@@ -12357,18 +12397,24 @@ class Bot:
             if mid:
                 self.tg.edit(chat, mid, _t("✖ Denied."), None)
             return
+        err = None
         try:
             code, obj = it["run"]()
             ok = code < 400 and (obj or {}).get("ok", True) is not False
+            err = (obj or {}).get("error") if code == 409 else None  # the stored policy moved: say so
         except Exception as e:
             log("confirmed action failed: %s" % type(e).__name__)
             ok = False
         self.popup(chat, _t("Done") if ok else _t("Failed"))
         if mid:
-            self.tg.edit(chat, mid, _t("✅ Allowed and done.") if ok else _t("Allowed, but it failed."), None)
+            self.tg.edit(chat, mid, _t("✅ Allowed and done.") if ok else err or _t("Allowed, but it failed."), None)
 
     def sign_out_everywhere(self, uid):
-        """POST /api/devices/logout: removes every device token of this user (the same as «Sign out everywhere» in /devices)."""
+        """POST /api/devices/logout: removes every device token of this user and drops their pending confirmations
+        (the same as «Sign out everywhere» in /devices). An initData issued before stays valid for up to 1 h: it is stateless."""
+        with self._confirm_lock:
+            for k in [k for k, v in self._confirms.items() if v["uid"] == uid]:
+                self._confirms.pop(k, None)
         gone = [h for h, d in self.store.data.get("devices", {}).items() if d["uid"] == uid]
         for h in gone:
             self.remove_device(h)
@@ -13248,7 +13294,10 @@ class Bot:
             def again():
                 with self.api_lock:
                     return self.api_new(uid, body, confirmed=True)
-            return self.confirm_request(uid, _t("start a session in %s: «%s»") % (tilde(cwd), short(text, 200)), again)
+            desc = _t("start a session in %s\nmodel: %s, sdk: %s, files: %s\ntask: «%s»") % (
+                os.path.realpath(cwd), model or "-", _t("yes") if sdk else _t("no"),
+                "%d (%s)" % (len(files), ", ".join(short(f[0], 40) for f in files)) if files else "0", short(text, 500))
+            return self.confirm_request(uid, desc, again)
 
         folder = None
         saved = []
@@ -13308,24 +13357,35 @@ class Bot:
             section, error, _ = perms_clean(body, target == "chat")
             if error:
                 return 200, {"ok": False, **section}
-            def save():
+            def apply(base):
+                """base None: save unless it widens the stored policy -> (None, stored, diff). base given: the owner
+                allowed a change from that stored policy; if the file changed meanwhile nothing is applied."""
                 try:
                     with perms_lock(path):
                         policy = perms_read(path, strict=True)
+                        cur = policy[target]
+                        if base is None:
+                            widen = perms_widening(cur, section)
+                            if widen:
+                                return None, cur, widen
+                        elif cur != base:
+                            return (409, {"ok": False, "error": _t("The policy changed, repeat the request")}), None, None
                         policy[target] = section
                         perms_write(path, policy)
                 except (OSError, ValueError):
-                    return 500, {"ok": False, "error": _t("Could not save the file")}
-                return 200, {"ok": True, **policy}
-            if section["mode"] == "all" and perms_read(path)[target]["mode"] != "all":
-                return self.confirm_request(uid, _t("allow every action of sessions without asking"), save)
-            return save()
+                    return (500, {"ok": False, "error": _t("Could not save the file")}), None, None
+                return (200, {"ok": True, **policy}), None, None
+            res, base, widen = apply(None)
+            if res is None:  # any step toward fewer questions asks the owner; narrowing goes through
+                return self.confirm_request(uid, _t("change the %s permission policy:") % target + "\n" + "\n".join(widen),
+                                            lambda: apply(base)[0])
+            return res
         if parts == ["api", "devices", "logout"]:
             return self.sign_out_everywhere(uid) if method == "POST" else (405, {"error": "method"})
         if parts[:2] == ["api", "bots"] and len(parts) <= 3:
             action = parts[2] if len(parts) == 3 else ""
             if method == "POST" and action in BOTS_ACTIONS:
-                return self.confirm_request(uid, _t("change bots (%s)") % action, lambda: self.api_bots(method, action, body))
+                return self.confirm_request(uid, bots_summary(action, body), lambda: self.api_bots(method, action, body))
             return self.api_bots(method, action, body)
         if parts == ["api", "archive_done"]:
             if method != "POST":

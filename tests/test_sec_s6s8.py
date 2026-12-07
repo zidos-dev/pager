@@ -92,7 +92,7 @@ class S8(unittest.TestCase):
         self.assertEqual(self.w.req("POST", "/api/new", {"text": "x"})[0], 202)
 
     def test_perms_all_needs_allow_others_do_not(self):
-        self.assertEqual(self.w.req("POST", "/api/perms", {"target": "sessions", "mode": "edits"})[0], 200)
+        self.set_pol(mode="edits")
         st, obj, _ = self.w.req("POST", "/api/perms", {"target": "sessions", "mode": "all"})
         self.assertEqual(st, 202)
         self.assertEqual(self.w.req("GET", "/api/perms")[1]["sessions"]["mode"], "edits")
@@ -123,3 +123,100 @@ class S8(unittest.TestCase):
         self.assertEqual((st, obj["count"]), (200, 2))
         self.assertEqual(list(devs), ["c"])
         self.assertEqual(self.w.req("GET", "/api/devices/logout")[0], 405)
+
+    # -- any widening of the policy asks (P1-1)
+    def pol(self, target="sessions"):
+        return self.w.req("GET", "/api/perms")[1][target]
+
+    def post_pol(self, target="sessions", **kw):
+        return self.w.req("POST", "/api/perms", dict(kw, target=target))
+
+    def set_pol(self, target="sessions", **kw):
+        cid = self.post_pol(target, **kw)
+        if cid[0] == 202:
+            self.press(cid[1]["confirm"], "y")
+        self.assertEqual(self.pol(target), dict({"mode": "ask", "allow": [], "deny": []}, **kw))
+
+    def test_widening_asks_and_changes_nothing_until_allowed(self):
+        cases = [
+            ({"mode": "ask", "allow": ["Bash"]}, {}),  # new allow rule
+            ({"mode": "ask", "allow": ["Write"]}, {}),
+            ({"mode": "ask", "allow": ["Bash(sh:*)"]}, {}),
+            ({"mode": "ask", "allow": [], "deny": []}, {"deny": ["Bash(rm:*)"]}),  # a deny rule goes away
+            ({"mode": "edits"}, {}),  # mode toward fewer questions
+            ({"mode": "all"}, {"mode": "edits"}),
+        ]
+        for want, start in cases:
+            for target in ("sessions", "chat"):
+                if target == "chat" and want["mode"] == "all":
+                    continue
+                with self.subTest(want=want, start=start, target=target):
+                    self.set_pol(target, **dict({"mode": "ask", "allow": [], "deny": []}, **start))
+                    before = self.pol(target)
+                    st, obj, _ = self.post_pol(target, **dict({"allow": [], "deny": []}, **want))
+                    self.assertEqual(st, 202)
+                    self.assertEqual(self.pol(target), before)
+                    self.press(obj["confirm"], "y")
+                    self.assertEqual(self.pol(target)["mode"], want["mode"])
+                    self.set_pol(target, mode="ask")
+
+    def test_narrowing_and_same_policy_go_through(self):
+        self.set_pol(mode="edits", allow=["Read", "Bash(ls:*)"], deny=["Bash(rm:*)"])
+        n = len(self.asks())
+        for body in ({"mode": "ask", "allow": ["Read", "Bash(ls:*)"], "deny": ["Bash(rm:*)"]},  # stricter mode
+                     {"mode": "ask", "allow": ["Read"], "deny": ["Bash(rm:*)", "Write"]}):  # less allow, more deny
+            self.assertEqual(self.post_pol(**body)[0], 200)
+        self.assertEqual(self.post_pol(mode="ask", allow=["Read"], deny=["Bash(rm:*)", "Write"])[0], 200)  # unchanged
+        self.assertEqual(len(self.asks()), n)
+
+    def test_mixed_change_asks(self):
+        self.set_pol(mode="edits", allow=["Read"], deny=[])
+        st, _o, _ = self.post_pol(mode="ask", allow=["Bash"], deny=[])  # mode narrows, allow widens
+        self.assertEqual(st, 202)
+        self.assertEqual(self.pol()["mode"], "edits")
+
+    def test_new_allow_rule_asks_even_if_in_deny(self):
+        self.set_pol(mode="ask", allow=[], deny=["Bash"])
+        self.assertEqual(self.post_pol(mode="ask", allow=["Bash"], deny=["Bash"])[0], 202)
+
+    def test_stale_base_is_refused_on_allow(self):
+        self.set_pol(mode="ask", allow=[], deny=[])
+        cid = self.post_pol(mode="edits")[1]["confirm"]  # asks: base = ask
+        path = cc.perms_path(self.e.cfg)
+        with cc.perms_lock(path):  # the stored policy narrows meanwhile
+            pol = cc.perms_read(path, strict=True)
+            pol["sessions"]["deny"] = ["Bash(rm:*)"]
+            cc.perms_write(path, pol)
+        self.e.tg.calls.clear()
+        self.press(cid, "y")
+        self.assertEqual(self.pol()["mode"], "ask")
+        self.assertIn("Политика изменилась", json.dumps(self.e.tg.of("editMessageText"), ensure_ascii=False))
+
+    def test_prompts_show_the_substance(self):
+        st, obj, _ = self.post_pol(mode="edits", allow=["Bash(sh:*)"])
+        txt = json.dumps(self.asks()[-1], ensure_ascii=False)
+        for want in ("sessions", "allow +: Bash(sh:*)", "mode: ask -> edits"):
+            self.assertIn(want, txt)
+        link = os.path.join(self.e.cfg.home, "code", "lnk")
+        os.makedirs(os.path.dirname(link))
+        os.symlink(self.out, link)
+        self.w.req("POST", "/api/new", {"text": "do it", "cwd": link, "model": "opus"})
+        txt = json.dumps(self.asks()[-1], ensure_ascii=False)
+        self.assertIn(os.path.realpath(self.out), txt)
+        self.assertIn("opus", txt)
+        self.w.req("POST", "/api/bots/save", {"slug": "zzslug", "token": "123:SECRETTOKEN", "model": "mm"})
+        txt = json.dumps(self.asks()[-1], ensure_ascii=False)
+        self.assertIn("zzslug", txt)
+        self.assertNotIn("SECRETTOKEN", txt)
+
+    def test_pending_limit_and_logout_clears(self):
+        for _ in range(cc.CONFIRM_MAX):
+            self.assertEqual(self.post_new(self.out)[0], 202)
+        n = len(self.asks())
+        self.assertEqual(self.post_new(self.out)[0], 429)
+        self.assertEqual(len(self.asks()), n)
+        cid = next(iter(self.e.bot._confirms))
+        self.assertEqual(self.w.req("POST", "/api/devices/logout", {})[0], 200)
+        self.press(cid, "y")
+        self.assertEqual(self.started(), [])
+        self.assertEqual(self.post_new(self.out)[0], 202)

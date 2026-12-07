@@ -12093,8 +12093,10 @@ class PolicyTests(unittest.TestCase):
         obj = dict(obj, ok=True); obj.pop("group_on")
         self.assertEqual((st, obj), (200, {"ok": True, "sessions": {"mode": "all", "allow": ["Read"],
                                                                  "deny": ["Bash(rm:*)"]}, "chat": default}))
-        self.assertEqual(w.req("POST", "/api/perms", {"target": "chat", "mode": "edits"})[1]["chat"],
-                         dict(default, mode="edits"))
+        st, ask, _ = w.req("POST", "/api/perms", {"target": "chat", "mode": "edits"})
+        self.assertEqual(st, 202)  # fewer questions: confirmed in Telegram (audit S8)
+        w.e.bot.handle_update(w.e.cb("cf:%s:y" % ask["confirm"]))
+        self.assertEqual(w.req("GET", "/api/perms")[1]["chat"], dict(default, mode="edits"))
         for body, error in (({"target": "oops"}, {"error": "target"}),
                             ({"target": "chat", "mode": "all"}, {"error": "mode"}),
                             ({"target": "sessions", "deny": ["Read", "bad rule"]},
