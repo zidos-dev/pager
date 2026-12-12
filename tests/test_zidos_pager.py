@@ -5746,9 +5746,9 @@ class PwaStaticTests(unittest.TestCase):
         self.assertEqual(st, 200)
         self.assertEqual(r.getheader("Content-Type"), "application/manifest+json")
         self.assertEqual(r.getheader("Cache-Control"), "no-cache")
-        self.assertEqual((obj["name"], obj["short_name"]), ("Claude Sessions", "Sessions"))
+        self.assertEqual((obj["name"], obj["short_name"]), ("Zidos Pager", "Pager"))
         self.assertEqual((obj["start_url"], obj["scope"], obj["display"]), ("/app/", "/app/", "standalone"))
-        self.assertEqual((obj["background_color"], obj["theme_color"]), ("#f1f2f5", "#111214"))
+        self.assertEqual((obj["background_color"], obj["theme_color"]), ("#F8F8F6", "#0F1222"))
         self.assertEqual([(i["src"], i["sizes"], i["purpose"]) for i in obj["icons"]],
                          [("/app/icon-192.png", "192x192", "any"), ("/app/icon-512.png", "512x512", "any"),
                           ("/app/icon-maskable-512.png", "512x512", "maskable")])
@@ -13917,6 +13917,7 @@ class DeliveryAuditTests(unittest.TestCase):
 class MainArgsTests(unittest.TestCase):
     def test_unknown_argument_never_starts_a_second_bot(self):
         """25.11: `zidos_pager.py --help` started a second console bot: 409 for the live one for two minutes."""
+        self.addCleanup(cc.set_lang, cc.LANG)  # main() selects the configured language even for invalid arguments
         for argv in (["--help"], ["-h"], ["status"]):
             err = io.StringIO()
             with mock.patch.object(sys, "argv", ["zidos_pager.py"] + argv), \
