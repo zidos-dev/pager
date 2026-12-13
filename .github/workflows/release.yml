@@ -4,7 +4,7 @@ on:
     tags: ['v*']
   workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
 jobs:
   macos:
     strategy:
@@ -63,6 +63,8 @@ jobs:
   publish:
     needs: [macos, windows, linux]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
         with:
@@ -70,7 +72,10 @@ jobs:
           merge-multiple: true
       - name: Checksums
         working-directory: dist
-        run: sha256sum zidos-pager-* > SHA256SUMS && cat SHA256SUMS
+        run: |
+          sha256sum zidos-pager-* > SHA256SUMS
+          cat SHA256SUMS
+          sha256sum -c SHA256SUMS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         with:
           name: SHA256SUMS
@@ -82,8 +87,10 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           cd dist
+          sha256sum -c SHA256SUMS
+          # a published release is immutable: no --clobber, upload fails if an asset exists
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" zidos-pager-* SHA256SUMS --clobber
+            gh release upload "$GITHUB_REF_NAME" zidos-pager-* SHA256SUMS
           else
             gh release create "$GITHUB_REF_NAME" zidos-pager-* SHA256SUMS --generate-notes
           fi
