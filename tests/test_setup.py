@@ -66,6 +66,8 @@ if name == "python3":
             elif method == "PATCH" and path == "/api/v2/tailnet/-/settings":
                 state["patches"].append(json.loads(req.data))
                 code = state["patch_status"]
+                if code == 200 and os.environ.get("SETUP_TEST_FUNNEL_FLAG"):
+                    pathlib.Path(os.environ["SETUP_TEST_FUNNEL_FLAG"]).write_text("1")
             else:
                 code = 404
             state_file.write_text(json.dumps(state))
@@ -604,7 +606,6 @@ await_ts interrupted_probe
         state = self.start_api(self.POLICY)
         flag = self.base / "funnel-enabled"
         self.env.update(SETUP_TEST_FUNNEL_FLAG=str(flag), CC_SETUP_POLL_STEP="1")
-        self.touch_later(flag, 1.0)
         result = self.install("funnel", "--ts-api-key-file", str(self.key_file()))
         self.assert_success(result)
         self.check_key_hidden(result)

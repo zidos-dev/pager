@@ -252,7 +252,7 @@ def _bash_rule(spec, seg):
 _ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 _WRAP = ("env", "command", "sudo", "time", "nohup", "timeout", "nice", "ionice", "setsid", "stdbuf", "exec", "doas", "busybox")
 _SHELLS = ("bash", "sh", "dash", "zsh", "ksh", "mksh", "fish", "ash")
-_KEYWORDS = ("!", "if", "then", "do", "else", "elif", "while", "until")  # «if true; then rm x; fi»: the command follows
+_KEYWORDS = ("!", "if", "then", "do", "else", "elif", "while", "until", "coproc")  # «if true; then rm x; fi»: the command follows
 _GIT_ARG = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--super-prefix",
             "--config-env", "--list-cmds", "--attr-source"}
 _XARGS_ARG = {"-a", "-E", "-e", "-I", "-i", "-L", "-l", "-n", "-P", "-s", "-d", "--arg-file", "--eof",
@@ -266,6 +266,7 @@ _WRAP_ARG = {
     "nice": {"-n", "--adjustment"},
     "ionice": {"-c", "--class", "-n", "--classdata", "-p", "--pid", "-P", "--pgid", "-u", "--uid"},
     "stdbuf": {"-i", "--input", "-o", "--output", "-e", "--error"},
+    "exec": {"-a"},
 }
 
 
@@ -457,8 +458,9 @@ def bash_deny_view(cmd):
     while any Bash deny rule exists — the hidden command was not read. With no deny rule this view is unused."""
     if not isinstance(cmd, str) or not cmd.strip():
         return [], False
-    # single-quoted text and quoted-heredoc bodies are literal: a «$(» there runs nothing
-    segs, lit, _ = bash_scan(re.sub(r"<<-?\s*(['\"])(\w+)\1.*?\n\s*\2(?=\n|$)", "", cmd, flags=re.S))
+    # Do not strip heredoc bodies with regex before quote parsing: a quoted "<<'EOF'" literal
+    # would hide real commands or $(...) substitutions. Scanning cmd directly is fail-closed.
+    segs, lit, _ = bash_scan(cmd)
     opaque = any(x in lit for x in ("$(", "`", "<(", ">("))
     out = []
     for seg in segs:

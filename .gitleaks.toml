@@ -1,0 +1,11 @@
+# Allowlist for the secret scanner (gitleaks dir . / gitleaks git).
+# The strings below are fake keys used as fixtures in the unit tests (they exercise redaction and
+# key-handling code and are not valid credentials for any service).
+title = "zidos-pager"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Fake credential fixtures in tests"
+paths = ['''(^|/)tests/''']

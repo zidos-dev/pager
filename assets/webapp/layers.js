@@ -295,9 +295,10 @@
   function curRR(){ var v=parseFloat(getComputedStyle(de).getPropertyValue("--lo-rr")); return isFinite(v)?v:1; }
   function setRR(v){ de.style.setProperty("--lo-rr",String(v)); }
   function stopRR(){ if(rrAnim){ var v=curRR(); try{rrAnim.cancel();}catch(e){} rrAnim=null; setRR(v); } }
+  function reduceMotion(){ return matchMedia("(prefers-reduced-motion: reduce)").matches; }
   function runRR(to,dur,done){
     stopRR(); var from=curRR();
-    if(Math.abs(to-from)<0.002){ setRR(to); done&&done(); return; }
+    if(reduceMotion()||Math.abs(to-from)<0.002){ setRR(to); done&&done(); return; }
     var a=de.animate([{"--lo-rr":String(from)},{"--lo-rr":String(to)}],{duration:dur,easing:"cubic-bezier(.25,.1,.25,1)",fill:"none"});
     rrAnim=a;
     a.onfinish=function(){ if(rrAnim!==a) return; rrAnim=null; setRR(to); done&&done(); };
@@ -305,7 +306,7 @@
   function run(to,full,done){
     stopAnim();
     var from=curP(), dist=Math.abs(to-from);
-    if(dist<0.002){ setP(to); done&&done(); return; }
+    if(reduceMotion()||dist<0.002){ setP(to); done&&done(); return; }
     var a=de.animate([{"--lo-p":String(from)},{"--lo-p":String(to)}],{duration:Math.max(90,full*Math.max(.3,dist)),easing:curve(),fill:"none"});
     anim=a;
     a.onfinish=function(){ if(anim!==a) return; anim=null; setP(to); done&&done(); };
@@ -548,7 +549,7 @@
   function paintProgress(p,anim){
     /* p: 0 лист открыт, 1 лист убран. Лента затемняется/размывается только пока лист открыт; пилюля проявляется к концу. */
     if(!S.root) return;
-    var t=anim?"opacity "+(reduce()?120:180)+"ms "+tok("--m-fade"):"none";  // подложка 120–180 мс (designkit-owner)
+    var t=anim?"opacity "+(reduce()?120:180)+"ms "+tok("--m-fade"):"none";  // подложка 120–180 мс
     S.scrim.style.transition=t; S.scrim.style.opacity=String(clamp(1-p*1.15,0,1));
     var po=clamp((p-.55)/.45,0,1);
     S.pill.style.transition=anim?"opacity 240ms "+tok("--m-fade")+", transform "+(reduce()?120:ms("--m-state-t",302))+"ms "+tok("--m-state"):"none";
