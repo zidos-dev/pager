@@ -9,9 +9,9 @@ const code = source.slice(source.indexOf('let appReloading ='), source.indexOf('
 function setup() {
   const state = {length:100, calls:[], reloads:0, toasts:[], inputs:[], overlay:null, files:[], mode:'ok', listeners:{}, intervals:[], clearedTimeouts:[], clearedIntervals:[], renders:0, failures:[], pending:[]};
   const document = {hidden:false, activeElement:null,
-    querySelectorAll:()=>state.inputs, querySelector:()=>state.overlay,
+    querySelectorAll:()=>state.inputs, querySelector:selector=>selector.startsWith('[href') ? null : state.overlay,
     addEventListener:(name,cb)=>{state.listeners[name]=cb;}};
-  const context=vm.createContext({document, location:{reload:()=>{assert.equal(state.pending.length,0,'reload before abort handlers settled');state.reloads++;}}, AbortController,
+  const context=vm.createContext({document, location:{reload:()=>{assert.equal(state.pending.length,0,'reload before abort handlers settled');state.reloads++;}}, AbortController, TextDecoder,
     window:{addEventListener:(name,cb)=>{state.listeners[name]=cb;}},
     atts:state.files,initData:'',deviceToken:null,DEV:true,current:'synthetic',permVersion:0,permPending:null,ownAnswerVersion:0,ownAnswerBusy:()=>false,ownAnswerRequests:new Map(),ownQuestionKey:()=>'',view:'session',sess:{group:'work'},followUntil:0,
     renderSession:()=>state.renders++,setLang:()=>{},loadList:async()=>{},loadSub:async()=>{},haptic:()=>{},

@@ -7,7 +7,7 @@
   --m-press:linear(0, 0.015, 0.053, 0.106, 0.167, 0.234, 0.301, 0.367, 0.431, 0.491, 0.547, 0.598, 0.645, 0.688, 0.726, 0.76, 0.791, 0.818, 0.841, 0.862, 0.881, 0.897, 0.911, 0.923, 0.934, 0.943, 0.951, 0.958, 0.964, 0.969, 0.973, 0.977, 0.981, 0.983, 0.986, 0.988, 1);
   --m-state-t:302ms;
   --m-state:linear(0, 0.021, 0.073, 0.145, 0.228, 0.316, 0.403, 0.487, 0.565, 0.635, 0.699, 0.754, 0.802, 0.843, 0.878, 0.906, 0.93, 0.949, 0.964, 0.976, 0.985, 0.992, 0.997, 1.001, 1.003, 1.005, 1.006, 1.006, 1.006, 1.006, 1.006, 1.005, 1.005, 1.004, 1.004, 1.003, 1);
-  --m-sheet-t:482ms;  /* вкус владельца (designkit-owner): лист 236–482 мс по роли, без перелёта */
+  --m-sheet-t:482ms;  /* лист 236–482 мс по роли, без перелёта */
   --m-sheet:linear(0, 0.018, 0.062, 0.124, 0.196, 0.273, 0.35, 0.425, 0.496, 0.562, 0.622, 0.676, 0.725, 0.767, 0.805, 0.837, 0.865, 0.888, 0.909, 0.926, 0.94, 0.952, 0.961, 0.97, 0.976, 0.982, 0.986, 0.989, 0.992, 0.994, 0.996, 0.997, 0.998, 0.999, 1, 1, 1);
   --m-expand-t:592ms;
   --m-expand:linear(0, 0.015, 0.053, 0.106, 0.167, 0.234, 0.301, 0.367, 0.431, 0.491, 0.547, 0.598, 0.645, 0.688, 0.726, 0.76, 0.791, 0.818, 0.841, 0.862, 0.881, 0.897, 0.911, 0.923, 0.934, 0.943, 0.951, 0.958, 0.964, 0.969, 0.973, 0.977, 0.981, 0.983, 0.986, 0.988, 1);
@@ -196,7 +196,7 @@ html[data-lab-theme="dark"] .lab-ask-scrim{background:rgba(0,0,0,.3)}
 .lab-ask-opt{display:flex;align-items:center;gap:14px;width:100%;min-height:56px;padding:9px 16px;border-radius:18px;text-align:left;-webkit-user-select:none;user-select:none;
   background:color-mix(in srgb,var(--glass-ink) 7%,transparent);color:inherit;font:inherit;
   transform:scale(1);transition:transform var(--m-state-t,302ms) var(--m-state),background-color var(--m-fade-t,180ms) var(--m-fade),color 180ms var(--m-fade);
-  animation:lab-ask-in var(--m-reveal-t,284ms) var(--m-reveal) both;animation-delay:180ms}  /* варианты вместе: без ступенчатости (designkit-owner) */
+  animation:lab-ask-in var(--m-reveal-t,284ms) var(--m-reveal) both;animation-delay:180ms}  /* варианты вместе: без ступенчатости */
 /* смена шага на месте: лист не въезжает, варианты не выезжают заново — содержимое проявляется целиком (layers.js build/stepFrom) */
 .lab-ask-root.step .lab-ask-opt{animation:none}
 @keyframes lab-ask-in{from{opacity:0;transform:translate3d(0,10px,0)}to{opacity:1;transform:none}}
@@ -219,7 +219,7 @@ html[data-lab-theme="dark"] .lab-ask-scrim{background:rgba(0,0,0,.3)}
 .lab-ask-btn{flex:1 1 0;min-width:120px;min-height:48px;border-radius:16px;padding:10px 14px;font:inherit;font-size:15.5px;font-weight:550;color:inherit;
   background:color-mix(in srgb,var(--glass-ink) 7%,transparent);transition:box-shadow 120ms var(--m-fade)}
 .lab-ask-btn:active{box-shadow:inset 0 0 0 999px var(--press)}
-.lab-ask-quote:active{box-shadow:inset 0 0 0 999px var(--press)}  /* тон нажатия цитаты и пилюли, как у соседних (Fable Н6) */
+.lab-ask-quote:active{box-shadow:inset 0 0 0 999px var(--press)}  /* тон нажатия цитаты и пилюли, как у соседних */
 .lab-ask-pill:active{box-shadow:inset 0 0 0 999px var(--press),var(--glass-edge),var(--glass-shadow)}
 .lab-ask-btn.pri:active,.lab-ask-btn.picked:active,.lab-ask-opt.picked.pressed,.lab-ask-root.permission .perm-yes.pressed{box-shadow:inset 0 0 0 999px color-mix(in srgb,var(--lab-lime-ink) 22%,transparent)}  /* лайм: темнее, а не ink поверх */
 .lab-ask-btn.pri{flex-basis:100%;background:var(--lab-lime);color:var(--lab-lime-ink);font-weight:650}
@@ -377,4 +377,65 @@ html.lab-ask-has .session-header{background:var(--canvas)}  /* под листо
   html.lab-ask-has .session-header{background:var(--canvas)}
   @media (min-width:1000px){html.lab-ask-has #session-screen .session-header,#session-screen .session-header{background:var(--panel)}}
   .mn-back{-webkit-backdrop-filter:none;backdrop-filter:none}
+}
+
+/* ── Zidos Pager Native Spotlight Guide ── */
+.pg-guide-btn {
+  width: 32px; height: 32px; border-radius: 50%;
+  border: 1px solid rgba(128,128,128,.26);
+  background: transparent; color: inherit;
+  font: 700 13px/1 inherit; cursor: pointer;
+  display: inline-grid; place-items: center; margin-right: 4px;
+}
+.pg-guide-layer { position: fixed; inset: 0; z-index: 1200; }
+.pg-guide-layer[hidden] { display: none !important; }
+.pg-guide-spot {
+  position: fixed; border-radius: 14px; border: 2px solid #10b981;
+  box-shadow: 0 0 0 9999px rgba(8, 10, 14, 0.66); pointer-events: none;
+}
+.pg-guide-card {
+  position: fixed; left: 14px; right: 14px; bottom: 24px; z-index: 1202;
+  padding: 18px; border-radius: 18px;
+  background: var(--bg, #181a20); color: var(--fg, #f3f4f6);
+  border: 1px solid rgba(128,128,128,.26);
+  box-shadow: 0 18px 46px rgba(0,0,0,.45);
+}
+.pg-guide-tag {
+  display: inline-block; padding: 3px 9px; border-radius: 999px;
+  background: #10b981; color: #06281e; font-size: 11.5px; font-weight: 700; margin-bottom: 6px;
+}
+.pg-guide-h { margin: 0 0 6px; font-size: 16px; line-height: 1.3; }
+.pg-guide-p { margin: 0 0 14px; font-size: 13.5px; line-height: 1.45; opacity: .84; }
+.pg-guide-acts { display: flex; justify-content: space-between; align-items: center; }
+.pg-guide-nav { display: flex; gap: 6px; }
+.pg-guide-skip, .pg-guide-prev {
+  height: 34px; padding: 0 12px; border-radius: 999px;
+  border: 1px solid rgba(128,128,128,.28); background: transparent; color: inherit; font: 600 12.5px/1 inherit;
+}
+.pg-guide-next {
+  height: 34px; padding: 0 15px; border-radius: 999px; border: 0;
+  background: #10b981; color: #06281e; font: 700 12.5px/1 inherit;
+}
+
+/* The transparent spotlight leaves the native control interactive. */
+.pg-guide-layer { pointer-events: none; }
+.pg-guide-card { pointer-events: auto; box-sizing: border-box; overflow-y: auto; overscroll-behavior: contain; }
+.pg-guide-card button:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+.pg-guide-card button { min-height: 44px; }
+.pg-guide-card svg { width: 18px; height: 18px; }
+@media (prefers-reduced-motion: reduce) { .pg-guide-spot { transition: none !important; } }
+
+.pg-guide-card { background: var(--panel); color: var(--ink); }
+
+.pg-guide-btn[hidden] { display: none !important; }
+
+/* UI glyphs scale independently of their touch targets and 24-unit symbols. */
+:is(button svg, svg.si, svg.ic, svg.fi, .lqmore svg, .qpin-x svg) {
+  width:20px!important;height:20px!important;flex:none;stroke-width:1.75;
+}
+:is(.cpy svg, svg.ic, .lqmore svg) {width:16px!important;height:16px!important}
+svg.si {width:17px!important;height:17px!important}
+:is(button svg, svg.si, svg.ic, svg.fi, .lqmore svg, .qpin-x svg) :is(path, rect, circle, line, polyline, polygon, ellipse),
+symbol[id^="i-"] :is(path, rect, circle, line, polyline, polygon, ellipse) {
+  stroke-width:1.75;vector-effect:non-scaling-stroke;
 }

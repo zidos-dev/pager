@@ -180,7 +180,9 @@ denied. Rules use Claude Code's syntax, so a line from your `settings.json` work
   through, the rest is asked. *Everything* — everything goes, except what is denied (not offered to group bots).
 - **Rules.** A deny rule always wins, then allow rules, then the mode. A shell command is allowed only if every part of
   it (`&&`, `;`, `|`) is covered by an allow rule; commands with `$(…)`, backticks or redirections are always asked.
-  A deny rule matches any part. `AskUserQuestion` is never answered by a rule.
+  A deny rule matches any part. `AskUserQuestion` is never answered by a rule. Deny rules match command names, so
+  they are a guard rail, not a sandbox: shell variables, interpreters (`python3 -c`, `perl -e`) or other tools can
+  still reach a denied command.
 - **«♾ Everywhere».** A permission request in Telegram or in the mini-app offers the rule it would take, for example
   «♾ Everywhere: Bash(npm test:*)»; one press allows the call and adds the rule.
 - **Where it applies.** SDK sessions follow the rules at once, sessions opened earlier from their next message (each
@@ -213,8 +215,8 @@ What the project does about it:
 
 - **Allowlist only.** Only private chats and Telegram user ids in `TG_ALLOWED_USERS` are served; everything else is
   ignored silently. The list is read from the env file only.
-- **Mini-app authentication.** `/api/*` accepts a Telegram `initData` signature (HMAC checked, ≤ 24 h old, user in the
-  allowlist) or a revocable device token (stored hashed, 90-day sliding and 180-day absolute lifetime, one-time
+- **Mini-app authentication.** `/api/*` accepts a Telegram `initData` signature (HMAC checked, ≤ 1 h old, user in the
+  allowlist) or a revocable device token (stored hashed, 30-day sliding and 180-day absolute lifetime, one-time
   login codes, 5 attempts/min/IP). Static files are public; everything else is behind auth.
 - **File access is an allow-list.** Files can be downloaded/sent only from `~/tg-inbox`, `~/code`,
   `~/.claude/jobs/*/tmp`, `/var/tmp` and `/tmp`, never dot-directories, `secrets/`, `.env*`, keys, tokens, password
@@ -236,7 +238,7 @@ can. `CC_WEBAPP_DEV=1` disables authentication for local requests — never use 
 - It reads Claude Code's **internal, undocumented files** (`~/.claude/jobs/<id>/state.json`, transcripts under
   `~/.claude/projects`, `claude agents --json` output) and screen-scrapes `claude attach` through tmux. Any Claude
   Code update can change them; expect to fix things after upgrades.
-- Linux/macOS with tmux only; no Windows.
+- The Claude Code session remote needs Linux or macOS with tmux; on Windows the group helper runs inside WSL2.
 - One bot instance should serve one machine; `getUpdates` long polling means a single running copy per token.
 - The topics mode needs Telegram's private-chat topics; the quick tunnel address changes on restart.
 

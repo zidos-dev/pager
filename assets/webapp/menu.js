@@ -51,13 +51,13 @@
   var LIST=[["bots","bots","bots-btn"],["perms","lock","perms-btn"],["model","model","model-btn"],["quota","quota","quota"]];
   function listRows(){
     var q=$("quota-sheet"), qh=q&&q.querySelector("h3");
-    return [LIST.filter(function(r){ return r[0]!=="quota"||(!$("quota").hidden&&qh); }).map(function(r){
-      var b=$(r[2]); return {k:r[0],icon:r[1],label:r[0]==="quota"?qh.textContent.trim():(b.getAttribute("aria-label")||"")}; }),[]];
+    return [LIST.filter(function(r){ var b=$(r[2]); return b&&(r[0]!=="quota"||(!b.hidden&&qh)); }).map(function(r){
+      var b=$(r[2]); return {k:r[0],icon:r[1],label:r[0]==="quota"?qh.textContent.trim():(b.getAttribute("aria-label")||"")}; }).concat([{k:"guide",icon:"chat",label:RU()?"Гайд":"Guide"}]),[]];
   }
   function rowsOf(m){
     var g1=(m.topicHidden?[]:[{k:"topic",icon:"chat",label:m.tlabel}]).concat([{k:"watch",icon:m.watched?"bell":"bellOff",label:m.wlabel,sub:m.wval},{k:"rename",icon:"pencil",label:m.rlabel},{k:"arch",icon:m.restore?"restore":"archive",label:m.alabel}]);
     var g2=m.stopHidden?[]:[{k:"stop",icon:"stop",label:m.slabel,dng:true}];
-    return [g1,g2];
+    return [g1.concat([{k:"guide",icon:"chat",label:RU()?"Гайд":"Guide"}]),g2];
   }
 
   /* ---------- построение и геометрия ---------- */
@@ -66,7 +66,7 @@
     var m=ctx.list?{meta:""}:model(), gs=ctx.list?listRows():rowsOf(m), i=0;
     dyn.innerHTML="";
     menu=document.createElement("div"); menu.className="mn-menu mn-glass"; menu.id="session-menu"; menu.setAttribute("role","menu");
-    menu.setAttribute("aria-label",anchor.getAttribute("aria-label")||"");
+    menu.setAttribute("aria-label",RU()?"Настройки":"Settings");
     gs.forEach(function(g,gi){
       if(!g.length) return;
       var el=document.createElement("div"); el.className="mn-grp"; el.setAttribute("role","group");
@@ -146,6 +146,7 @@
   /* Действия остаются у продукта; переключатель сохраняет меню открытым. */
   function activate(row,kb){
     var k=row.dataset.k;
+    if(k==="guide"){ closeNow(); anchor.focus({preventScroll:true}); document.dispatchEvent(new Event("pager:guide")); return; }
     if(S.ctx&&S.ctx.list){ close({focus:false}); hap(); try{ $("list-more").focus({preventScroll:true}); }catch(e){} $(LIST.filter(function(r){return r[0]===k;})[0][2]).click(); return; }
     if(k==="watch"){ $("a-watch").click(); return; }
     close({focus:!!kb&&k!=="rename"}); hap();
@@ -231,4 +232,223 @@
   });
   more.setAttribute("aria-controls","session-menu");
   addEventListener("resize",closeNow);
+})();
+
+/* ── Zidos Pager Native 4-Step Interactive Spotlight Guide ── */
+(function initPagerSpotlightGuide(){
+  var anchorEl = document.getElementById("list-more") || document.getElementById("s-more");
+  if (!anchorEl || document.querySelector(".pg-guide-layer")) return;
+  var isRu = /^ru/i.test(document.documentElement.lang || "ru");
+
+  var steps = isRu ? [
+    { sel: '#list .card, #list .empty, #s-name, #list-more', tag: 'Шаг 1 / 4 · Сессии', h: 'Найдите сессию', p: 'Выберите сессию в списке, чтобы увидеть переписку и статус. Если список пуст, запустите сессию на подключённом компьютере.' },
+    { sel: '.perm-card .q, #list .card.perm, #s-state, #list .card:has(.sc-wait), #list .card:has(.sc-ask), #list .card, #list .empty, #s-more, #list-more, #s-name', tag: 'Шаг 2 / 4 · Разрешения', h: 'Проверяйте запрос перед подтверждением', p: 'Запросы агента отмечены замком. Откройте сессию и изучите команду или правку перед выбором разрешения. Гайд ничего не одобряет.' },
+    { sel: '#s-mic, #s-text, #list .card, #list-more', tag: 'Шаг 3 / 4 · Голос', h: 'Диктуйте в открытой сессии', p: 'Для диктовки разрешите доступ к микрофону. Проверьте текст перед отправкой. Во время гайда запись не начнётся.' },
+    { sel: '#s-more, #list-more, #session-screen [data-back], #s-name', tag: 'Шаг 4 / 4 · Меню', h: 'Настройки и повтор гайда', p: 'Для повтора выберите «Гайд» в настройках ⋯ списка или сессии. В списке также доступны разрешения.' }
+  ] : [
+    { sel: '#list .card, #list .empty, #s-name, #list-more', tag: 'Step 1 / 4 · Sessions', h: 'Find a session', p: 'Choose a session to see its conversation and status. If the list is empty, start a session on your connected computer.' },
+    { sel: '.perm-card .q, #list .card.perm, #s-state, #list .card:has(.sc-wait), #list .card:has(.sc-ask), #list .card, #list .empty, #s-more, #list-more, #s-name', tag: 'Step 2 / 4 · Permissions', h: 'Review before approving', p: 'A lock marks an agent permission request. Open the session and inspect the command or edit before deciding. This guide never approves requests.' },
+    { sel: '#s-mic, #s-text, #list .card, #list-more', tag: 'Step 3 / 4 · Voice', h: 'Dictate inside an open session', p: 'Allow microphone access to dictate. Review the text before sending. The guide never starts recording.' },
+    { sel: '#s-more, #list-more, #session-screen [data-back], #s-name', tag: 'Step 4 / 4 · Menu', h: 'Settings and guide replay', p: 'To replay, choose Guide in the list or session ⋯ settings. The list settings also contain permissions.' }
+  ];
+
+  var layer = document.createElement("div");
+  layer.className = "pg-guide-layer";
+  layer.hidden = true;
+  layer.setAttribute("role", "dialog");
+  layer.setAttribute("aria-modal", "false");
+  layer.innerHTML = '<div class="pg-guide-spot"></div><div class="pg-guide-card"><div aria-live="polite" aria-atomic="true"><span class="pg-guide-tag"></span><h3 class="pg-guide-h"></h3><p class="pg-guide-p"></p></div><div class="pg-guide-acts"><button type="button" class="pg-guide-skip">'+(isRu?"Закрыть":"Close")+'</button><div class="pg-guide-nav"><button type="button" class="pg-guide-prev">'+(isRu?"Назад":"Back")+'</button><button type="button" class="pg-guide-next">'+(isRu?"Дальше":"Next")+'</button></div></div></div>';
+  document.body.appendChild(layer);
+  const guideStyle = document.createElement('style');
+  guideStyle.textContent = `
+    .pg-guide-layer .pg-guide-card{padding:16px;border-radius:16px;font-family:var(--font,inherit);box-shadow:0 8px 24px rgb(0 0 0/.18)}
+    .pg-guide-layer .pg-guide-tag{padding:0;border-radius:0;background:none;color:var(--muted,var(--ink));font-size:14px;line-height:20px;font-weight:400;margin-bottom:8px}
+    .pg-guide-layer .pg-guide-h{font-size:21px;line-height:27px;font-weight:600;margin:0 0 12px}
+    .pg-guide-layer .pg-guide-p{font-size:15px;line-height:21px;opacity:1;margin:0 0 16px}
+    .pg-guide-p>span,.pg-guide-p>code{display:block;margin-top:8px}
+    .pg-guide-p>.pg-guide-context{font-size:14px;line-height:20px;color:var(--muted,var(--ink))}
+    .in-tg .pg-guide-layer .pg-guide-tag,.in-tg .pg-guide-p>.pg-guide-context{color:var(--ink)}
+    .pg-guide-p>code{font:15px/21px ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;border-radius:6px;background:var(--soft);color:var(--ink)}
+    .pg-guide-layer .pg-guide-card button{min-width:44px;min-height:44px;height:auto;padding:10px 12px;border:0;border-radius:10px;font-family:inherit;font-size:15px;line-height:21px;font-weight:500;background:transparent;color:var(--ink)}
+    .pg-guide-layer .pg-guide-card .pg-guide-next{background:var(--action,var(--ink));color:var(--action-ink,var(--panel))}
+    .pg-guide-layer .pg-guide-spot{border-color:var(--ink)}
+    .pg-guide-layer .pg-guide-card button:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+    .pg-guide-layer .pg-guide-card button:focus:not(:focus-visible){outline:none}
+  `;
+  layer.appendChild(guideStyle);
+
+  var idx = 0;
+  function paint(){
+    if (layer.hidden) return;
+    var st = steps[idx];
+    layer.querySelector(".pg-guide-prev").hidden = idx === 0;
+    layer.querySelector(".pg-guide-next").textContent = idx === steps.length - 1 ? (isRu ? "Готово" : "Done") : (isRu ? "Дальше" : "Next");
+    // On phones the session covers the list without removing its layout boxes.
+    const session = document.getElementById('session-screen');
+    const covered = session && session.getBoundingClientRect().width >= innerWidth;
+    const permission = session && !session.hidden && session.querySelector('#s-question .perm-card');
+    const currentCard = document.querySelector('#list .card.cur[data-id]');
+    const currentId = currentCard ? currentCard.dataset.id : session?.dataset.loId || new URLSearchParams(location.hash.slice(1)).get('s');
+    const currentPermission = permission && currentId && permission.dataset.session === currentId;
+    const pill = idx === 1 && currentPermission && document.querySelector('.lab-ask-root[data-state="pill"] .lab-ask-pill');
+    const t = [pill, ...st.sel.split(',').flatMap(selector => [...document.querySelectorAll(selector.trim())])]
+      .find(el => el && (!covered || session.contains(el) || el === pill) && el.offsetWidth && el.offsetHeight && getComputedStyle(el).visibility !== 'hidden');
+    if (!t) { closeG(); return; }
+    let heading = st.h, description = st.p;
+    if (t.id === 's-name' && idx === 0) {
+      description = isRu
+        ? 'Вверху показаны название и статус открытой сессии. Вернитесь к списку, чтобы выбрать другую.'
+        : 'The title and status identify your current session. Return to the list to choose another one.';
+    }
+    if (idx === 1 && t !== pill && !t.matches('.perm-card .q, #list .card.perm')) {
+      heading = isRu ? 'Нет запроса на разрешение' : 'No pending request here';
+      description = isRu
+        ? 'Когда агент запросит разрешение, проверьте команду и файлы перед ответом. Гайд ничего не одобряет.'
+        : 'When the agent asks for permission, review the command and files before replying. This guide never approves requests.';
+      if (t.matches('#list .card')) description = isRu
+        ? 'Откройте сессию, чтобы проверить её состояние и переписку. Если появится запрос разрешения, изучите команду и файлы перед ответом.'
+        : 'Open the session to check its status and conversation. If a permission request appears, review the command and files before replying.';
+      if (t.matches('#list .empty:not(.err)')) description = isRu
+        ? 'В текущем списке нет сессий. Перейдите на другую вкладку или запустите сессию на компьютере. Запрос появится в чате.'
+        : 'There are no sessions in this list. Choose another tab or start a session on your connected computer. Permission requests can be reviewed inside a session.';
+    }
+    let parts = [['span', '', description]];
+    if (t === pill) {
+      const read = selector => permission.querySelector(selector)?.textContent || '';
+      const command = read('.lab-perm-body'), path = read('.lab-perm-path');
+      heading = (isRu ? 'Запрос на ' : 'Request for ') + read('.q');
+      parts = [
+        ['span', 'pg-guide-context', [document.getElementById('s-name')?.textContent, document.getElementById('s-state')?.textContent].filter(Boolean).join(' · ')],
+        ['span', '', read('.lab-perm-summary')],
+        ['code', '', command],
+        ['code', '', path && !command.includes(path) ? path : ''],
+        ['span', '', read('.lab-perm-note')],
+        ['span', '', read('.lab-perm-question')],
+        ['span', 'pg-guide-context', isRu ? 'Гайд не отправляет ответ.' : 'This guide never sends a reply.']
+      ].filter(part => part[2]);
+    }
+    for (const [key, text] of Object.entries({ tag: st.tag, h: heading })) {
+      const el = layer.querySelector('.pg-guide-' + key);
+      if (el.textContent !== text) el.textContent = text;
+    }
+    const copy = layer.querySelector('.pg-guide-p');
+    if (copy.textContent !== parts.map(part => part[2]).join('\n')) {
+      copy.replaceChildren();
+      parts.forEach(([tag, className, text], i) => {
+        if (i) copy.appendChild(document.createTextNode('\n'));
+        const node = document.createElement(tag); node.className = className; node.textContent = text; copy.appendChild(node);
+      });
+    }
+    // The entire empty state includes a launch button and can fill a landscape WebView.
+    positionGuide(t.matches('#list .empty') ? t.querySelector('.et') || t : t);
+  }
+  let guideTarget = null;
+  let guideOpener = null;
+  let deferredStep = null;
+  function nativeDialogOpen() {
+    return [...document.querySelectorAll('[role="dialog"]')].some(el => el !== layer && !el.closest('.lab-ask-root:not([data-state="open"])') && el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().height > 0);
+  }
+  const blockers = Array.from({ length: 4 }, () => {
+    const el = document.createElement('div');
+    el.style.cssText = 'position:fixed;pointer-events:auto';
+    layer.prepend(el);
+    return el;
+  });
+  function positionGuide(target) {
+    if (guideTarget !== target) target.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+    guideTarget = target;
+    const r = target.getBoundingClientRect();
+    const spot = layer.querySelector('.pg-guide-spot');
+    const card = layer.querySelector('.pg-guide-card');
+    const x = Math.max(6, r.left - 4), y = Math.max(6, r.top - 4);
+    const right = Math.min(innerWidth - 6, r.right + 4), bottom = Math.min(innerHeight - 6, r.bottom + 4);
+    Object.assign(spot.style, { left: x + 'px', top: y + 'px', width: (right - x) + 'px', height: (bottom - y) + 'px' });
+    [[0, 0, innerWidth, y], [0, y, x, bottom - y], [right, y, innerWidth - right, bottom - y], [0, bottom, innerWidth, innerHeight - bottom]].forEach(([left, top, width, height], i) => {
+      Object.assign(blockers[i].style, { left: left + 'px', top: top + 'px', width: width + 'px', height: height + 'px' });
+    });
+    card.style.overflowWrap = 'anywhere';
+    card.style.width = Math.min(388, innerWidth - 32) + 'px';
+    card.style.left = Math.max(16, Math.min(x, innerWidth - card.offsetWidth - 16)) + 'px';
+    card.style.right = 'auto'; card.style.bottom = 'auto';
+    const above = y - 24, below = innerHeight - bottom - 24;
+    card.style.maxHeight = Math.max(100, Math.max(above, below)) + 'px';
+    card.style.top = (below >= card.offsetHeight || below >= above ? bottom + 12 : y - card.offsetHeight - 12) + 'px';
+  }
+  layer.querySelector('.pg-guide-h').id = 'pg-guide-title';
+  layer.setAttribute('aria-labelledby', 'pg-guide-title');
+  addEventListener('scroll', paint, true);
+  addEventListener('resize', () => {
+    paint();
+    if (layer.contains(document.activeElement)) document.activeElement.scrollIntoView({block:'nearest', inline:'nearest', behavior:'instant'});
+  });
+  // A highlighted action remains explanatory while the guide is open.
+  for (const event of ['pointerdown', 'click']) addEventListener(event, e => {
+    if (!layer.hidden && e.target.closest('#s-send, #s-mic, .lo-mic, [data-a="perm"], .lab-ask-opt')) {
+      e.preventDefault(); e.stopImmediatePropagation();
+    }
+  }, true);
+  addEventListener('keydown', (e) => {
+    if (layer.hidden) return;
+    // The session has a document-wide submit shortcut, even when focus is on Next.
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault(); e.stopImmediatePropagation(); return;
+    }
+    if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); closeG(); }
+    else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+      if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
+      e.preventDefault(); layer.querySelector(e.key === 'ArrowRight' ? '.pg-guide-next' : '.pg-guide-prev').click();
+    } else if (e.key === 'Tab') {
+      const controls = [...layer.querySelectorAll('button')].filter(b => !b.hidden);
+      if (guideTarget && guideTarget.matches('a,button,input,textarea,select') && !guideTarget.disabled) controls.push(guideTarget);
+      const current = controls.indexOf(document.activeElement);
+      e.preventDefault(); controls[current < 0 ? (e.shiftKey ? controls.length - 1 : 0) : (current + (e.shiftKey ? -1 : 1) + controls.length) % controls.length].focus();
+    }
+  }, true);
+  function openG(n){ if (!document.documentElement.hasAttribute("data-voice")) return; if (nativeDialogOpen() || document.documentElement.matches('.lo-on:not(.lo-rest)')) { deferredStep = n; return; } deferredStep = null; offered = true; idx = Math.max(0, Math.min(steps.length - 1, Number(n) || 0)); if (layer.hidden) guideOpener = document.activeElement; layer.hidden = false;
+    try { localStorage.setItem('zidos_pager_guide_v1', '1'); } catch {} layer.querySelector('.pg-guide-next').focus({preventScroll:true}); setTimeout(() => { paint(); if (!layer.hidden) layer.querySelector('.pg-guide-next').scrollIntoView({block:'nearest', inline:'nearest', behavior:'instant'}); }, 50); }
+  function closeG(){
+    layer.hidden = true;
+    const session = document.getElementById('session-screen');
+    const inSession = session && !session.hidden;
+    const fallback = inSession ? document.getElementById('s-more') : anchorEl;
+    const opener = guideOpener && guideOpener.isConnected && guideOpener.matches('a,button,input,textarea,select,[tabindex]') && guideOpener.offsetWidth && guideOpener.offsetHeight && getComputedStyle(guideOpener).visibility !== 'hidden' && !(guideOpener === anchorEl && inSession) ? guideOpener : fallback;
+    if (opener) opener.focus({preventScroll:true});
+    try { localStorage.setItem("zidos_pager_guide_v1", "1"); } catch(e){}
+  }
+
+  document.addEventListener("pager:guide", function(){ openG(0); });
+  layer.querySelector(".pg-guide-skip").addEventListener("click", closeG);
+  layer.querySelector(".pg-guide-prev").addEventListener("click", function(){ openG(idx - 1); });
+  layer.querySelector(".pg-guide-next").addEventListener("click", function(){ if (idx >= steps.length - 1) closeG(); else openG(idx + 1); });
+
+  var q = new URLSearchParams(location.search), offered = false;
+  function offerGuide(){
+    var ready = document.documentElement.hasAttribute('data-voice');
+    if (!ready || offered || nativeDialogOpen()) return;
+    offered = true;
+    var seen = false;
+    try { seen = localStorage.getItem('zidos_pager_guide_v1') === '1'; } catch(e){}
+    if (q.get('guide') === '1' || (!seen && q.get('noguide') !== '1')) openG(Number(q.get('step') || 0));
+  }
+  // Opening the session translates its children without scrolling or resizing them.
+  new MutationObserver(function(){
+    if (document.documentElement.matches('.lo-on:not(.lo-rest)')) {
+      if (!layer.hidden) { deferredStep = idx; layer.hidden = true; guideTarget = null; }
+      return;
+    }
+    if (deferredStep !== null) openG(deferredStep);
+    else offerGuide();
+    if (!layer.hidden) requestAnimationFrame(paint);
+  }).observe(document.documentElement, {attributes:true, attributeFilter:['data-voice','lang','class']});
+  new MutationObserver(function(){if (!layer.hidden) requestAnimationFrame(paint);}).observe(document.getElementById('session-screen'), {attributes:true, attributeFilter:['hidden']});
+  new MutationObserver(function(records){
+    if (records.every(record => layer.contains(record.target))) return;
+    if (nativeDialogOpen()) {
+      // Let pending questions keep their controls and focus until the user finishes.
+      if (!layer.hidden) { deferredStep = idx; layer.hidden = true; guideTarget = null; }
+    } else if (deferredStep !== null) openG(deferredStep);
+    else if (!offered) offerGuide();
+    if (!layer.hidden) requestAnimationFrame(paint);
+  }).observe(document.body, {childList:true, subtree:true, characterData:true, attributes:true, attributeFilter:['hidden','class','style','data-state','data-perm','data-session','data-id']});
+  offerGuide();
 })();
