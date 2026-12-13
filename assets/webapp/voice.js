@@ -63,10 +63,9 @@ function headers(){
 let toastTimer=0;
 function toast(msg){  /* тот же элемент и анимация, что у toast() продукта */
   const el=$("toast");if(!el)return;
-  el.innerHTML="";const s=document.createElement("span");s.textContent=msg;el.appendChild(s);
-  el.hidden=false;el.classList.add("off");void el.offsetWidth;el.classList.remove("off");
+  el.classList.remove("off");const s=document.createElement("span");s.textContent=msg;el.replaceChildren(s);
   clearTimeout(toastTimer);
-  toastTimer=setTimeout(()=>{el.classList.add("off");setTimeout(()=>{el.hidden=true;},220);},2600);
+  toastTimer=setTimeout(()=>el.classList.add("off"),2600);
 }
 const hasAtt=()=>!!document.querySelector("#s-attach .att");  // черновые вложения: видна «Отправить», не микрофон
 function autosize(){  /* после программной вставки текста — как autosize продукта */

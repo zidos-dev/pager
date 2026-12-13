@@ -64,7 +64,7 @@
   var menu=null;
   function build(ctx){
     var m=ctx.list?{meta:""}:model(), gs=ctx.list?listRows():rowsOf(m), i=0;
-    dyn.innerHTML="";
+    dyn.replaceChildren();
     menu=document.createElement("div"); menu.className="mn-menu mn-glass"; menu.id="session-menu"; menu.setAttribute("role","menu");
     menu.setAttribute("aria-label",RU()?"Настройки":"Settings");
     gs.forEach(function(g,gi){
@@ -113,7 +113,7 @@
     if(ctx.kb&&S.rows[0]) S.rows[0].focus({preventScroll:true});
   }
   function cleanup(){
-    de.classList.remove("mn-opening"); dyn.innerHTML=""; menu=null; S.rows=[]; S.hl=-1;
+    de.classList.remove("mn-opening"); dyn.replaceChildren(); menu=null; S.rows=[]; S.hl=-1;
   }
   function close(o){
     o=o||{};

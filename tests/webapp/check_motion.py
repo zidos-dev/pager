@@ -1,6 +1,6 @@
 """Моушен мини-аппа по замеру в Telegram (MOTION-BASELINE-MAC.md) и аудиту (MOTION-AUDIT.md), 19.10.
 Свайп карточки: transform пишет палец/пружина — CSS-переход не должен догонять его (карточка 1:1 за пальцем).
-Тост въезжает (переход из hidden стартует), а не появляется скачком.
+Тост въезжает (снятие .off запускает переход), а не появляется скачком.
 Квота (M3): при открытии цифры стоят сразу (накат от 0 шёл, пока Telegram показывает заглушку, — срезанные цифры);
 изменение квоты по-прежнему перекатывается.
 Капсула фильтров (M2): пока подложка едет, выделен ровно один пункт — не два соседних.
@@ -73,8 +73,8 @@ try:
     check(abs(s["computedX"]+60)<=2,"chromium swiped card follows the finger 1:1 (no CSS transition lag)",json.dumps(s))
     p.wait_for_timeout(600)
     op=p.evaluate("""()=>new Promise(res=>{const t=document.getElementById('toast');
-      const mo=new MutationObserver(()=>{if(!t.hidden){mo.disconnect();requestAnimationFrame(()=>{const a=+getComputedStyle(t).opacity;setTimeout(()=>res([a,+getComputedStyle(t).opacity]),300);});}});
-      mo.observe(t,{attributes:true,attributeFilter:['hidden']});
+      const mo=new MutationObserver(()=>{if(!t.classList.contains('off')){mo.disconnect();requestAnimationFrame(()=>{const a=+getComputedStyle(t).opacity;setTimeout(()=>res([a,+getComputedStyle(t).opacity]),300);});}});
+      mo.observe(t,{attributes:true,attributeFilter:['class']});
       const b=document.querySelector('#list .cw.open .ca button');if(!b)res('no open card');else b.click();setTimeout(()=>res('no toast'),3000);})""")
     check(isinstance(op,list) and op[0]<0.95 and op[1]>0.99,"chromium toast fades in (first frame not opaque, visible after 300 ms)",str(op))
     p.goto(U+"/app/"); p.wait_for_timeout(1500)
