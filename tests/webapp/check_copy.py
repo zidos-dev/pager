@@ -46,7 +46,7 @@ try:
         check(all(g["w"] >= 44 and g["h"] >= 44 and g["us"] == "none" and g["al"] and g["op"] == "1" for g in geo), f"{eng} buttons: ≥44×44, user-select:none, aria-label, visible without hover", geo[:2])
         # 1. the pre of the second reply
         p.locator('#s-hist [data-k="a2"] .cpy[data-cp=pre]').click(); p.wait_for_timeout(300)
-        tx = p.evaluate("document.querySelector('#toast').textContent"); vis = p.evaluate("!document.querySelector('#toast').hidden")
+        tx = p.evaluate("document.querySelector('#toast').textContent"); vis = p.evaluate("!document.querySelector('#toast').classList.contains('off')")
         check(vis and tx == "Скопировано", f"{eng} toast after copy", tx)
         clip = read_clip(p, eng)
         check(clip == CODE, f"{eng} code block copies exactly its text", repr(clip))

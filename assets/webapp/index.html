@@ -134,8 +134,8 @@ html[data-view="session"] .fab,html[data-view="sub"] .fab{display:none}
 .sheet .grab{display:block;width:38px;height:5px;border-radius:3px;background:var(--muted);opacity:.35;margin:-4px auto 10px}
 .enter{animation:msgIn .26s cubic-bezier(.2,.9,.25,1) both}
 @keyframes msgIn{from{opacity:0;transform:translate3d(0,10px,0)}to{opacity:1;transform:none}}
-.toast{transition:opacity .18s ease,transform .22s cubic-bezier(.2,.9,.25,1)}
-.toast.off{opacity:0;transform:translateY(8px)}
+.toast{transition:opacity .18s ease,transform .22s cubic-bezier(.2,.9,.25,1),visibility 0s}
+.toast.off{opacity:0;transform:translateY(8px);visibility:hidden;pointer-events:none;transition:opacity .18s ease,transform .22s cubic-bezier(.2,.9,.25,1),visibility 0s linear .22s}  /* живой регион всегда в DOM: скрыт visibility после затухания, не hidden */
 .btn,.chip,.opt,.subi,.iconbtn,.slash,.clip,.send,.back,.subbtn,.fab,.card{transition:transform .12s ease-out,opacity .12s,box-shadow .12s ease-out,scale var(--m-press-t,213ms) var(--m-press,ease-out)}
 /* нажатие: тон (ниже); сжатие на :active убрано правилом кита press-scale (block), пружина --m-press держит возврат scale после всплеска springPop */
 @media (prefers-reduced-motion:reduce){.btn,.chip,.opt,.subi,.iconbtn,.slash,.clip,.send,.back,.subbtn,.fab,.card{transition:opacity .12s,box-shadow .12s}}
@@ -950,7 +950,7 @@ html[data-lab-theme="dark"] #lab-fcap {--lf-bg:color-mix(in srgb,var(--panel) 94
     <button class="btn" type="button" data-k="up">↑</button><button class="btn" type="button" data-k="down">↓</button><button class="btn" type="button" data-k="tab">Tab</button><button class="btn" type="button" data-k="esc">Esc</button><button class="btn pri" type="button" data-k="enter">⏎</button>
   </div><div class="row"><button class="btn" type="button" id="scr-close" data-i18n="done">Done</button></div></section>
 <div class="lb" id="lb" hidden role="dialog" aria-label="Image viewer" data-i18n-attr="aria-label:viewerAria"><img id="lb-img" alt=""><button class="lbx" type="button" id="lb-x" aria-label="Close" data-i18n-attr="aria-label:close"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button><button class="lbd" type="button" id="lb-dl" data-i18n="download">Download</button></div>
-<div class="toast" id="toast" role="status" hidden></div>
+<div class="toast off" id="toast" role="status"></div>
 <div id="live-note" class="sr-only" role="status" aria-live="polite"></div>
 
 <script>
@@ -1754,13 +1754,12 @@ function liftToast(){  // a tall composer or an open question sheet's buttons: t
     .filter(Boolean).map(n => n.getBoundingClientRect()).filter(r => r.height > 0 && r.top < innerHeight).map(r => r.top);
   el.style.bottom = tops.length ? Math.max(96, innerHeight - Math.min(...tops) + 8) + "px" : "";
 }
-new ResizeObserver(() => { if (!$("toast").hidden) liftToast(); }).observe($("session-screen").querySelector(".sfoot"));  // a restored draft grows it later
+new ResizeObserver(() => { if (!$("toast").classList.contains("off")) liftToast(); }).observe($("session-screen").querySelector(".sfoot"));  // a restored draft grows it later
 function toast(t, action, onAction){
-  const el = $("toast"); el.innerHTML = ""; const span = document.createElement("span"); span.textContent = t; el.appendChild(span);
+  const el = $("toast"); liftToast(); el.classList.remove("off");  // узел уже в DOM под role=status, текст пишем после показа
+  const span = document.createElement("span"); span.textContent = t; el.replaceChildren(span);
   if (action){ const b = document.createElement("button"); b.type = "button"; b.className = "ta"; b.textContent = action; b.onclick = () => { el.classList.add("off"); onAction && onAction(); }; el.appendChild(b); }
-  liftToast();
-  el.hidden = false; el.classList.add("off"); void el.offsetWidth; el.classList.remove("off");  // стиль «off» должен посчитаться, иначе переход из display:none не стартует
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => { el.classList.add("off"); setTimeout(() => el.hidden = true, 220); }, action ? 4500 : 2600);
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.add("off"), action ? 4500 : 2600);
 }
 
 let appReloading = false;
@@ -2479,7 +2478,7 @@ function renderQuestion(){
   const own = sess && ownAnswerRequests.get(sess.id);
   el.dataset.ownBusy = String(!!own && own.pending);
   el.dataset.ownState = JSON.stringify(own && own.key === ownQuestionKey(q) ? {pending: own.pending, text: own.text, error: own.error} : null);
-  if (!q){ el.hidden = true; el.innerHTML = ""; el._qh = null; return; }
+  if (!q){ el.hidden = true; el.replaceChildren(); el._qh = null; return; }
   el.hidden = false;
   el.dataset.session = sess.id; el.dataset.question = ownQuestionKey(q); el.dataset.multi = String(!!q.multi); el.dataset.more = String(!q.review && q.n > 1);
   el.dataset.ownLabels = JSON.stringify({send: t("send"), cancel: t("cancel"), failed: t("failed"), network: t("netRetry"), auth: t("authMsg")});
@@ -2885,7 +2884,7 @@ $("s-subs").addEventListener("click", async () => {
 let curSub = null;
 $("sub-list").addEventListener("click", e => { const b = e.target.closest("[data-sub]"); if (b) openSub(b.dataset.sub); });
 async function openSub(aid){
-  closeSheets(); curSub = aid; push("sub"); $("sub-name").textContent = "…"; $("sub-hist").innerHTML = ""; await loadSub();
+  closeSheets(); curSub = aid; push("sub"); $("sub-name").textContent = "…"; $("sub-hist").replaceChildren(); await loadSub();
 }
 async function loadSub(){
   if (!sess || !curSub || appReloading) return;
@@ -3007,7 +3006,7 @@ async function openModel(){
   try{  // data first: the sheet's height is measured when it opens and must not jump after
     mdl = await api("model"); mdlPick = mdl.provider; gPick = ""; mOpen = false; if (mdl.base) $("m-base").value = mdl.base;
     mNow(); $("m-form").hidden = false; mPaint();
-  }catch(e){ $("m-now").textContent = t("modelLoadErr"); $("m-list").innerHTML = ""; $("m-form").hidden = true; }
+  }catch(e){ $("m-now").textContent = t("modelLoadErr"); $("m-list").replaceChildren(); $("m-form").hidden = true; }
   sheet("model-sheet", true);
 }
 function mNow(){
@@ -3082,7 +3081,7 @@ function pmMake(host, key){
       if (!PM_RULE.test(r)){ st.err = t("pmErrRule", {r}); paint(); const i2 = host.querySelector(".pm-in"); i2.value = r; i2.focus(); return; }
       const l = add.dataset.add; if (!st[l].includes(r)) st[l].push(r); st.bad = null; st.err = ""; paint(); host.querySelector(".pm-in").focus(); }
   });
-  host.addEventListener("keydown", e => { if (e.key === "Enter" && e.target.classList.contains("pm-in")){ e.preventDefault(); host.querySelector('[data-add="allow"]').click(); } });
+  host.addEventListener("keydown", e => { if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229 && e.target.classList.contains("pm-in")){ e.preventDefault(); host.querySelector('[data-add="allow"]').click(); } });
   return {
     set(p, chat){ st.chat = !!chat; st.mode = p && p.mode || "ask"; if (st.chat && st.mode === "all") st.mode = "edits"; st.allow = (p && p.allow || []).slice(); st.deny = (p && p.deny || []).slice(); st.bad = null; st.err = ""; paint(); },
     get(){ const pend = host.querySelector(".pm-in"), r = pend && pend.value.trim(); if (r && !st.allow.includes(r) && !st.deny.includes(r)) st.allow.push(r);  // набранное, но не добавленное — не теряем
@@ -3234,10 +3233,10 @@ function bPaintList(){
 }
 async function bLoad(){
   try{ bots = await api("bots"); $("b-load").textContent = ""; bPaintList(); $("b-add").hidden = false; return true; }
-  catch(e){ $("b-load").textContent = t("botsLoadErr"); $("b-list").innerHTML = ""; $("b-add").hidden = true; return false; }
+  catch(e){ $("b-load").textContent = t("botsLoadErr"); $("b-list").replaceChildren(); $("b-add").hidden = true; return false; }
 }
 async function openBots(){
-  bView("list"); $("b-load").textContent = t("loading"); $("b-list").innerHTML = ""; $("b-add").hidden = true;
+  bView("list"); $("b-load").textContent = t("loading"); $("b-list").replaceChildren(); $("b-add").hidden = true;
   await bLoad();
   sheet("bots-sheet", true);  // лист поднимается с данными, без скачка высоты (как Права и Модель)
 }
