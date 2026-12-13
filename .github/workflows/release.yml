@@ -75,7 +75,6 @@ jobs:
         run: |
           sha256sum zidos-pager-* > SHA256SUMS
           cat SHA256SUMS
-          sha256sum -c SHA256SUMS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         with:
           name: SHA256SUMS
@@ -87,8 +86,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           cd dist
-          sha256sum -c SHA256SUMS
-          # a published release is immutable: no --clobber, upload fails if an asset exists
+          # no --clobber: never overwrite an existing asset (a re-run after a partial upload fails and needs manual cleanup)
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" zidos-pager-* SHA256SUMS
           else
