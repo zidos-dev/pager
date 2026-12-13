@@ -27,10 +27,11 @@ from urllib.parse import parse_qs, urlparse
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
+import analytics  # noqa: E402
 from zidos_pager import CLAUDE_LOGIN, LOGIN_ENGINES, MODEL_PRESETS, model_check  # noqa: E402  (stdlib-only module, no side effects)
 
 WEB = ROOT / "assets" / "wizard"
-FIXED = ["zidos_pager.py", "sdk_runner.py", "stt_runner.py", "LICENSE", "README*", "env.example", "deploy", "assets", "docs"]
+FIXED = ["zidos_pager.py", "analytics.py", "sdk_runner.py", "stt_runner.py", "LICENSE", "README*", "env.example", "deploy", "assets", "docs"]
 CONF = "$HOME/.config/zidos-pager"
 HOST_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.:@-]*")
 LEGACY_EXISTING_CHECK = ("test -f ~/.config/systemd/user/zidos-pager.service || test -f ~/Library/LaunchAgents/dev.zidos.pager.bot.plist"
@@ -159,7 +160,7 @@ def now_lang():
 
 
 class Wizard:
-    def __init__(self):
+    def __init__(self, analytics_client=None):
         self.target = None
         self.info = {}
         self.token = self.bot = self.owner = self.model = None
@@ -170,6 +171,20 @@ class Wizard:
         self.poll_lock = threading.Lock()  # offset and groups; may be held for the long poll
         self.job = {"lines": [], "done": False, "ok": False, "error": ""}
         self.api_base = os.environ.get("TG_API_BASE", "https://api.telegram.org").rstrip("/")
+        self._analytics_id = secrets.token_hex(16)
+        self._analytics = analytics_client if analytics_client is not None else analytics.AmplitudeClient.from_environ()
+
+    def _track(self, event_type, **props):
+        """Emit an optional non-PII wizard analytics event; never raises."""
+        try:
+            client = getattr(self, "_analytics", None)
+            if client is None or not client.enabled:
+                return
+            payload = {"platform": "wizard", "locale": now_lang()}
+            payload.update(props)
+            client.track(event_type, self._analytics_id, payload)
+        except Exception:
+            pass
 
     # --- telegram on the target ---
     def tg(self, method, params=None, timeout=60):
@@ -206,21 +221,26 @@ class Wizard:
             if sysname == "Windows":
                 d = wsl_distro()
                 if not d:
+                    self._track("pager_wizard_failed", step="target", mode="local", error="wsl")
                     return {"ok": False, "error": "wsl", "fix": WSL_FIX,
                             "hint": "install WSL2 with this command in an administrator terminal, reboot Windows, then connect again"}
                 t = Target("wsl", distro=d)
             elif sysname not in ("Linux", "Darwin"):
+                self._track("pager_wizard_failed", step="target", mode="local", error="unsupported")
                 return {"ok": False, "error": "unsupported"}
             else:
                 t = Target("local")
         elif mode == "ssh":
             host, user, port = str(b.get("host", "")), str(b.get("user", "")), str(b.get("port") or 22)
             if not HOST_RE.fullmatch(host) or (user and not HOST_RE.fullmatch(user)) or not port.isdigit():
+                self._track("pager_wizard_failed", step="target", mode="ssh", error="host")
                 return {"ok": False, "error": "host"}
             t = Target("ssh", host, user, port)
         else:
+            self._track("pager_wizard_failed", step="target", error="mode")
             return {"ok": False, "error": "mode"}
         if not t.connect():
+            self._track("pager_wizard_failed", step="target", mode=mode, error="auth")
             hint = ("set up an SSH key: ssh-keygen, then ssh-copy-id or add the key on the server" if t.win
                     else "enter the password in the terminal")
             return {"ok": False, "error": "auth", "hint": hint}
@@ -255,8 +275,10 @@ class Wizard:
                "existing": "existing" in kv, "sudo": "sudo" in kv, "fix": fix, "hint": hint, "error": ""}
         if missing:
             t.close()
+            self._track("pager_wizard_failed", step="target", mode=mode, os=osn, error="missing")
             return {**res, "ok": False, "error": "missing"}
         self.target, self.info = t, {"mode": mode, "os": osn, "claude": "claude" in kv}
+        self._track("pager_wizard_completed", step="target", mode=mode, os=osn)
         return res
 
     def set_bot(self, b):
@@ -264,16 +286,21 @@ class Wizard:
             return e
         tok = str(b.get("token", "")).strip()
         if not re.fullmatch(r"\d+:[\w-]{20,}", tok):
+            self._track("pager_wizard_failed", step="bot", error="token")
             return {"ok": False, "error": "token"}
         self.token = tok
         r = self.tg("getMe")
         if not r.get("ok"):
             self.token = None
-            return {"ok": False, "error": "token" if r.get("error_code") in (401, 404) else "net"}
+            err = "token" if r.get("error_code") in (401, 404) else "net"
+            self._track("pager_wizard_failed", step="bot", error=err)
+            return {"ok": False, "error": err}
         if self.tg("getUpdates", {"timeout": 0, "limit": 1}).get("error_code") == 409:
             self.token = None
+            self._track("pager_wizard_failed", step="bot", error="busy")
             return {"ok": False, "error": "busy"}
         self.bot = {"username": r["result"].get("username", ""), "name": r["result"].get("first_name", "")}
+        self._track("pager_wizard_completed", step="bot")
         return {"ok": True, **self.bot}
 
     def poll(self, timeout):
@@ -320,7 +347,9 @@ class Wizard:
             if b.get("confirm") is not None:
                 if self.owner_cand and self.owner_cand["id"] == b["confirm"]:
                     self.owner, self.owner_cand = self.owner_cand, None
+                    self._track("pager_wizard_completed", step="owner")
                     return {"ok": True, "owner": self.owner}
+                self._track("pager_wizard_failed", step="owner", error="owner")
                 return {"ok": False, "error": "owner"}
             if self.owner_cand:
                 return {"ok": True, "owner": self.owner_cand, "confirm": True}
@@ -340,29 +369,38 @@ class Wizard:
 
     def set_model(self, b):
         prov = b.get("provider")
+        prov_name = str(prov or "")
         if prov == CLAUDE_LOGIN["id"]:  # no key: the installer checks `claude auth status` on the target
             model = str(b.get("model") or CLAUDE_LOGIN["model"]).strip()
             if not re.fullmatch(r"[A-Za-z0-9._:/-]{1,120}", model):
+                self._track("pager_wizard_failed", step="model", provider=prov_name, error="model")
                 return {"ok": False, "error": "model"}
             if self.info and not self.info.get("claude"):
+                self._track("pager_wizard_failed", step="model", provider=prov_name, error="claude_login")
                 return {"ok": False, "error": "claude_login"}
             self.model = {"provider": prov, "model": model, "login": True}
+            self._track("pager_wizard_completed", step="model", provider=prov_name)
             return {"ok": True}
         if prov not in MODEL_PRESETS:
+            self._track("pager_wizard_failed", step="model", provider=prov_name, error="provider")
             return {"ok": False, "error": "provider"}
         pre = MODEL_PRESETS[prov]
         if pre["base"] is None:
             self.model = {"provider": prov}
+            self._track("pager_wizard_completed", step="model", provider=prov_name)
             return {"ok": True, "note": "codex login on the server"}
         base = str(b.get("base") or pre["base"]).strip()
         model = str(b.get("model") or pre["model"]).strip()
         key = str(b.get("key", "")).strip()
         if not key or not model:
+            self._track("pager_wizard_failed", step="model", provider=prov_name, error="key")
             return {"ok": False, "error": "key"}
         res = model_check(base, key, model)
         if res != "ok":
+            self._track("pager_wizard_failed", step="model", provider=prov_name, error=res)
             return {"ok": False, "error": res}
         self.model = {"provider": prov, "base": base, "model": model, "key": key, "var": pre["var"] or "CUSTOM_API_KEY"}
+        self._track("pager_wizard_completed", step="model", provider=prov_name)
         return {"ok": True}
 
     def get_groups(self, _):
@@ -410,6 +448,9 @@ class Wizard:
     def _install(self, b, job):
         t, m = self.target, self.model
         secrets_ = [self.token, m.get("key")]
+        prov = str(m.get("provider") or "")
+        existing = False
+        stage = "init"
 
         def log(s):
             for x in secrets_:
@@ -431,16 +472,22 @@ class Wizard:
         try:
             dar = t.os == "Darwin"
             existing = t.run(LEGACY_EXISTING_CHECK)[0] == 0
+            self._track("pager_install_started", mode=t.mode, os=t.os, provider=prov, update=existing)
+            stage = "upload_code"
             step("upload code", "mkdir -p ~/zidos-pager && tar -xzf - -C ~/zidos-pager", code_tar())
             tokf, keyf, briefp = f'"{CONF}/token.env"', f'"{CONF}/sdk-key.env"', f'"{CONF}/brief.md"'
+            stage = "write_token"
             step("write token", *put(tokf, f"TG_BOT_TOKEN={self.token}\n"))
             if "key" in m:
+                stage = "write_key"
                 step("write key", *put(keyf, f"{m['var']}={m['key']}\n"))
             brief = str(b.get("brief") or "").strip()
             if brief:
+                stage = "write_brief"
                 step("write brief", *put(briefp, brief + "\n"))
             folder = str(b.get("folder") or "").strip()
             if folder:
+                stage = "upload_folder"
                 fp = Path(folder).expanduser()
                 if not fp.is_dir():
                     raise RuntimeError("folder is not a directory")
@@ -462,6 +509,7 @@ class Wizard:
             if b.get("group_id"):
                 envs.append(q("CC_RESPONDER_CHAT", b["group_id"]))
             if b.get("group_id"):  # no folder given: an empty one, or the group assistant stays off
+                stage = "knowledge_folder"
                 step("knowledge folder", "mkdir -p ~/zidos-pager-knowledge")
                 envs.append('"CC_RESPONDER_CWD=$HOME/zidos-pager-knowledge"')
             if b.get("name"):
@@ -476,24 +524,30 @@ class Wizard:
                 args += ["--env", e]
             if existing:
                 args.append("--update")
+            stage = "run_setup"
             step("run setup", f"cd ~/zidos-pager && bash {script} " + " ".join(args), timeout=1800)
             if dar:
                 chk = f"launchctl print gui/$(id -u)/{LAUNCHD} >/dev/null"
             else:
                 chk = "export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}; systemctl --user is-active zidos-pager"
+            stage = "check_service"
             step("check service", chk, timeout=60)
             log("send test message")
+            stage = "test_message"
             ru = b.get("lang") == "ru"
             r = self.tg("sendMessage", {"chat_id": self.owner["id"],
                                         "text": "Zidos Pager установлен и работает." if ru else "Zidos Pager is installed and running."})
             if not r.get("ok"):
                 raise RuntimeError("test message failed")
             if t.mode == "wsl":
+                stage = "wsl_keepalive"
                 self._wsl_keepalive(t, log)
             job["ok"] = True
+            self._track("pager_install_completed", mode=t.mode, os=t.os, provider=prov, update=existing)
         except Exception as e:  # noqa: BLE001
             job["error"] = str(e)
             log("error: " + str(e))
+            self._track("pager_install_failed", mode=t.mode, os=t.os, provider=prov, update=existing, error=stage)
         job["done"] = True
 
 
@@ -655,6 +709,7 @@ def main():
         pass
     finally:
         srv.server_close()
+        srv.wizard._analytics.close(flush=True)
         if srv.wizard.target:
             srv.wizard.target.close()
 

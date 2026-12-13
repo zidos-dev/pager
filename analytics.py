@@ -1,0 +1,380 @@
+"""Optional server-side Amplitude analytics for Zidos Pager (off by default).
+
+Standard library only. Events are sent ONLY when all three env vars are set:
+  PAGER_AMPLITUDE=1
+  PAGER_AMPLITUDE_API_KEY=<project api key>
+  PAGER_AMPLITUDE_ID_SALT=<hmac salt>
+
+All user IDs are HMAC-SHA256 hashed with PAGER_AMPLITUDE_ID_SALT before leaving
+the process. Only explicit allowlisted event names and property keys are kept.
+Network delivery happens asynchronously on a bounded background queue and never
+blocks or breaks the main bot/webapp request path.
+"""
+from collections import deque
+import hashlib
+import hmac
+import json
+import math
+import os
+import posixpath
+import re
+import secrets
+import socket
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+AMPLITUDE_ENDPOINT = "https://api.eu.amplitude.com/2/httpapi"
+ALLOWED_HOST = "api.eu.amplitude.com"
+ALLOWED_PATH = "/2/httpapi"
+
+MAX_QUEUE_SIZE = 1000
+MAX_BATCH_SIZE = 50
+MAX_PROP_LEN = 128
+MAX_RAW_PROP_LEN = 512
+MAX_RAW_ID_LEN = 256
+HTTP_TIMEOUT_SECONDS = 3.0
+MAX_RETRIES = 1
+RETRY_DELAY_SECONDS = 1.0
+FLUSH_INTERVAL_SECONDS = 5.0
+MAX_RESPONSE_BYTES = 4096
+
+ALLOWED_EVENTS = frozenset({
+    "pager_wizard_completed",
+    "pager_wizard_failed",
+    "pager_install_started",
+    "pager_install_completed",
+    "pager_install_failed",
+    "pager_user_started",
+    "pager_user_returned",
+    "pager_user_activated",
+    "pager_session_started",
+    "pager_message_sent",
+    "pager_permission_decided",
+    "pager_file_uploaded",
+    "pager_voice_transcribed",
+    "pager_action_failed",
+})
+
+ALLOWED_PROPS = frozenset({
+    "platform",
+    "locale",
+    "role",
+    "engine",
+    "decision",
+    "step",
+    "mode",
+    "os",
+    "provider",
+    "update",
+    "is_first",
+    "action",
+    "error",
+    "count",
+})
+
+_CTRL_OR_WS_RE = re.compile(r"[\x00-\x1f\x7f\u2028\u2029\s]+")
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+_DEFAULT_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
+def _default_log(msg):
+    print(msg, file=sys.stderr, flush=True)
+
+
+def validate_endpoint(url):
+    """Verify URL matches exact https://api.eu.amplitude.com/2/httpapi allowlist."""
+    if not isinstance(url, str) or not url or len(url) > 256:
+        return False
+    try:
+        parts = urllib.parse.urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return False
+    if parts.scheme.lower() != "https":
+        return False
+    if parts.username is not None or parts.password is not None:
+        return False
+    if port not in (None, 443):
+        return False
+    host = (parts.hostname or "").lower()
+    if host != ALLOWED_HOST:
+        return False
+    if parts.query or parts.fragment:
+        return False
+    norm_path = posixpath.normpath(parts.path or "")
+    if norm_path != ALLOWED_PATH or parts.path != ALLOWED_PATH:
+        return False
+    return True
+
+
+def hash_user_id(salt, raw_user_id):
+    """Compute HMAC-SHA256 hex user_id. Returns None if salt or raw_user_id is missing."""
+    if not isinstance(salt, str) or not salt:
+        return None
+    if raw_user_id is None or isinstance(raw_user_id, bool):
+        return None
+    raw = str(raw_user_id)[:MAX_RAW_ID_LEN].strip()
+    if not raw:
+        return None
+    return hmac.new(salt.encode("utf-8"), raw.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def _clean_prop_str(value):
+    """Bound raw string before regex, collapse newlines/controls, truncate to <=128 chars."""
+    bounded = value[:MAX_RAW_PROP_LEN]
+    collapsed = _CTRL_OR_WS_RE.sub(" ", bounded).strip()
+    return collapsed[:MAX_PROP_LEN]
+
+
+def sanitize_properties(props):
+    """Keep only allowlisted keys with sanitized, length-bounded scalar values."""
+    if not isinstance(props, dict):
+        return {}
+    out = {}
+    for key in ALLOWED_PROPS:
+        if key not in props:
+            continue
+        val = props[key]
+        if isinstance(val, bool):
+            out[key] = val
+        elif isinstance(val, int):
+            out[key] = val
+        elif isinstance(val, float):
+            if math.isfinite(val):
+                out[key] = val
+        elif isinstance(val, str):
+            cleaned = _clean_prop_str(val)
+            if cleaned:
+                out[key] = cleaned
+    return out
+
+
+class AmplitudeClient:
+    """Non-blocking, bounded-queue Amplitude HTTP V2 batch client (off by default)."""
+
+    def __init__(
+        self,
+        enabled=False,
+        api_key="",
+        id_salt="",
+        opener=None,
+        log_fn=None,
+        clock=time.time,
+        max_queue_size=MAX_QUEUE_SIZE,
+        max_batch_size=MAX_BATCH_SIZE,
+        timeout=HTTP_TIMEOUT_SECONDS,
+        flush_interval=FLUSH_INTERVAL_SECONDS,
+        retry_delay=RETRY_DELAY_SECONDS,
+        max_retries=MAX_RETRIES,
+        auto_start=True,
+    ):
+        self._enabled_flag = bool(enabled)
+        self._api_key = api_key.strip() if isinstance(api_key, str) else ""
+        self._id_salt = id_salt.strip() if isinstance(id_salt, str) else ""
+        self._endpoint = AMPLITUDE_ENDPOINT
+        self._opener = opener if opener is not None else _DEFAULT_OPENER
+        self._log = log_fn if log_fn is not None else _default_log
+        self._clock = clock
+        self.max_queue_size = max(1, min(int(max_queue_size), MAX_QUEUE_SIZE))
+        self.max_batch_size = max(1, min(int(max_batch_size), MAX_BATCH_SIZE))
+        self.timeout = max(0.1, min(float(timeout), HTTP_TIMEOUT_SECONDS))
+        self.flush_interval = max(0.05, float(flush_interval))
+        self.retry_delay = max(0.0, float(retry_delay))
+        self.max_retries = max(0, min(int(max_retries), MAX_RETRIES))
+        self._auto_start = bool(auto_start)
+
+        self._lock = threading.Lock()
+        self._queue = deque()
+        self._wake = threading.Event()
+        self._stop = threading.Event()
+        self._worker = None
+        self.dropped = 0
+
+    def __repr__(self):
+        return "<AmplitudeClient enabled=%s queued=%d>" % (self.enabled, len(self._queue))
+
+    @classmethod
+    def from_environ(cls, environ=None, **kwargs):
+        env = os.environ if environ is None else environ
+        return cls(
+            enabled=(env.get("PAGER_AMPLITUDE") or "").strip() == "1",
+            api_key=(env.get("PAGER_AMPLITUDE_API_KEY") or "").strip(),
+            id_salt=(env.get("PAGER_AMPLITUDE_ID_SALT") or "").strip(),
+            **kwargs,
+        )
+
+    @property
+    def enabled(self):
+        return bool(self._enabled_flag and self._api_key and self._id_salt)
+
+    def _ensure_worker_locked(self):
+        if self._worker is None and not self._stop.is_set():
+            t = threading.Thread(target=self._run_loop, name="zidos-pager-analytics", daemon=True)
+            self._worker = t
+            t.start()
+
+    def start(self):
+        """Start background sender thread if enabled."""
+        if not self.enabled:
+            return
+        with self._lock:
+            self._ensure_worker_locked()
+
+    def track(self, event_type, raw_user_id, properties=None):
+        """Enqueue a sanitized event off the critical path. Never raises."""
+        try:
+            if not self.enabled:
+                return False
+            if not isinstance(event_type, str) or event_type not in ALLOWED_EVENTS:
+                return False
+            user_id = hash_user_id(self._id_salt, raw_user_id)
+            if not user_id:
+                return False
+            clean_props = sanitize_properties(properties)
+            event = {
+                "user_id": user_id,
+                "event_type": event_type,
+                "time": int(self._clock() * 1000),
+                "insert_id": secrets.token_hex(16),
+            }
+            if clean_props:
+                event["event_properties"] = clean_props
+            with self._lock:
+                if len(self._queue) >= self.max_queue_size:
+                    self.dropped += 1
+                    return False
+                self._queue.append(event)
+                if self._auto_start:
+                    self._ensure_worker_locked()
+                if len(self._queue) >= self.max_batch_size:
+                    self._wake.set()
+            return True
+        except Exception:
+            self._safe_log("analytics: track error")
+            return False
+
+    def _pop_batch(self):
+        batch = []
+        with self._lock:
+            while self._queue and len(batch) < self.max_batch_size:
+                batch.append(self._queue.popleft())
+        return batch
+
+    def _safe_log(self, msg):
+        try:
+            self._log(msg)
+        except Exception:
+            pass
+
+    def _send_batch(self, events):
+        """Send one bounded batch to Amplitude EU HTTP V2 API. Never raises."""
+        if not self.enabled or not events:
+            return True
+        batch = list(events)[:self.max_batch_size]
+        if not validate_endpoint(self._endpoint):
+            self._safe_log("analytics: invalid endpoint")
+            return False
+        try:
+            payload = {"api_key": self._api_key, "events": batch}
+            body = json.dumps(payload, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+        except Exception as e:
+            self._safe_log("analytics: encode failed (%s)" % type(e).__name__)
+            return False
+
+        req = urllib.request.Request(
+            self._endpoint,
+            data=body,
+            headers={"Content-Type": "application/json", "Accept": "*/*"},
+            method="POST",
+        )
+
+        for attempt in range(self.max_retries + 1):
+            retryable = False
+            err_msg = None
+            try:
+                with self._opener.open(req, timeout=self.timeout) as resp:
+                    status = int(getattr(resp, "status", None) or resp.getcode() or 0)
+                    resp.read(MAX_RESPONSE_BYTES)
+                if 200 <= status < 300:
+                    return True
+                retryable = status == 429 or status >= 500
+                err_msg = "analytics: send failed (HTTP %d)" % status
+            except urllib.error.HTTPError as e:
+                code = int(getattr(e, "code", 0) or 0)
+                try:
+                    e.read(MAX_RESPONSE_BYTES)
+                except Exception:
+                    pass
+                try:
+                    e.close()
+                except Exception:
+                    pass
+                retryable = code == 429 or code >= 500
+                err_msg = "analytics: send failed (HTTP %d)" % code
+            except (urllib.error.URLError, TimeoutError, socket.timeout, OSError) as e:
+                retryable = True
+                err_msg = "analytics: send failed (%s)" % type(e).__name__
+            except Exception as e:
+                retryable = False
+                err_msg = "analytics: send failed (%s)" % type(e).__name__
+
+            if retryable and attempt < self.max_retries:
+                if self._stop.wait(self.retry_delay):
+                    self._safe_log(err_msg)
+                    return False
+                continue
+            self._safe_log(err_msg)
+            return False
+        return False
+
+    def flush(self, max_batches=None):
+        """Synchronously drain queued events in bounded batches. Returns count of sent events."""
+        if not self.enabled:
+            return 0
+        sent = 0
+        batches = 0
+        while True:
+            if max_batches is not None and batches >= max_batches:
+                break
+            batch = self._pop_batch()
+            if not batch:
+                break
+            batches += 1
+            if self._send_batch(batch):
+                sent += len(batch)
+        return sent
+
+    def _run_loop(self):
+        while not self._stop.is_set():
+            self._wake.wait(self.flush_interval)
+            self._wake.clear()
+            if self._stop.is_set():
+                break
+            try:
+                self.flush()
+            except Exception:
+                self._safe_log("analytics: worker error")
+
+    def close(self, flush=False, join_timeout=2.0):
+        """Stop background thread cleanly (optional final flush)."""
+        if flush and self.enabled:
+            try:
+                self.flush()
+            except Exception:
+                pass
+        self._stop.set()
+        self._wake.set()
+        with self._lock:
+            worker = self._worker
+        if worker is not None and worker.is_alive() and worker is not threading.current_thread():
+            worker.join(timeout=join_timeout)

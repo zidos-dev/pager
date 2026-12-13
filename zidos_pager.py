@@ -37,6 +37,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import analytics
 import sdk_runner
 
 try:  # Web Push (RFC 8291/8292) — the only dependency outside the stdlib; without it push is simply disabled
@@ -906,6 +907,10 @@ class Config:
         self.group_rich = get("CC_GROUP_RICH") == "1"  # rich replies in the group chat (tables, checklists, details); off unless "1"
         self.pult_pin = get("CC_PULT_PIN") == "1"  # the control panel widget pinned in the private chat; off unless "1"
         self.perm_widget = get("CC_PERM_WIDGET") == "1"  # permission cards as widgets (text on a refusal); off unless "1"
+        # Optional server-side Amplitude analytics: strictly off unless PAGER_AMPLITUDE=1 with key and HMAC salt
+        self.amplitude_enabled = (get("PAGER_AMPLITUDE") or "").strip() == "1"
+        self.amplitude_api_key = (get("PAGER_AMPLITUDE_API_KEY") or "").strip()
+        self.amplitude_id_salt = (get("PAGER_AMPLITUDE_ID_SALT") or "").strip()
 
 
 # ------------------------------------------------------------ pure functions
@@ -6257,6 +6262,93 @@ class Bot:
         self._confirms, self._confirm_lock = {}, threading.Lock()  # id -> a mini-app action waiting for «Allow» (memory only)
         self.topic_deleted = []
         self.tg.on_message = self._log_msg
+        self._analytics_local = threading.local()
+        self.analytics = analytics.AmplitudeClient(
+            enabled=bool(getattr(cfg, "amplitude_enabled", False)),
+            api_key=getattr(cfg, "amplitude_api_key", ""),
+            id_salt=getattr(cfg, "amplitude_id_salt", ""),
+            opener=_NOREDIR_OPENER,
+            log_fn=log,
+            clock=clock,
+        )
+
+    def _track(self, event_type, uid, **props):
+        """Emit an optional non-PII analytics event off the critical path; never raises."""
+        try:
+            client = getattr(self, "analytics", None)
+            if client is None or not client.enabled:
+                return
+            payload = {"locale": self.cfg.lang, "role": self.cfg.role}
+            payload.update(props)
+            client.track(event_type, uid, payload)
+        except Exception:
+            pass
+
+    def _analytics_user_rec(self, uid):
+        """Return (users_dict, hashed_key, rec_dict, today_utc) when analytics is enabled; else None."""
+        client = getattr(self, "analytics", None)
+        if client is None or not client.enabled:
+            return None
+        key = analytics.hash_user_id(getattr(self.cfg, "amplitude_id_salt", ""), uid)
+        if not key:
+            return None
+        today = time.strftime("%Y-%m-%d", time.gmtime(self.clock()))
+        store_a = self.store.data.setdefault("analytics", {})
+        users = store_a.setdefault("users", {})
+        return users, key, users.get(key), today
+
+    def _track_visit(self, uid, platform, explicit_start=False):
+        """Track first/repeat user visits without storing raw uid in analytics state."""
+        try:
+            client = getattr(self, "analytics", None)
+            if client is None or not client.enabled:
+                return
+            is_first = False
+            is_return = False
+            with self.store.lock:
+                info = self._analytics_user_rec(uid)
+                if info is None:
+                    return
+                users, key, rec, today = info
+                if rec is None:
+                    is_first = True
+                    users[key] = {"first_day": today, "last_day": today, "activated": False}
+                    self.store.save()
+                elif rec.get("last_day") != today:
+                    is_return = True
+                    rec["last_day"] = today
+                    self.store.save()
+            if explicit_start:
+                self._track("pager_user_started", uid, platform=platform, is_first=is_first)
+            if is_return:
+                self._track("pager_user_returned", uid, platform=platform)
+        except Exception:
+            pass
+
+    def _track_session_started(self, uid, platform, engine):
+        """Track session start and one-time user activation (first session via Pager)."""
+        try:
+            client = getattr(self, "analytics", None)
+            if client is None or not client.enabled:
+                return
+            is_first_session = False
+            with self.store.lock:
+                info = self._analytics_user_rec(uid)
+                if info is None:
+                    return
+                users, key, rec, today = info
+                if rec is None:
+                    rec = {"first_day": today, "last_day": today, "activated": False}
+                    users[key] = rec
+                if not rec.get("activated"):
+                    rec["activated"] = True
+                    is_first_session = True
+                    self.store.save()
+            self._track("pager_session_started", uid, platform=platform, engine=engine, is_first=is_first_session)
+            if is_first_session:
+                self._track("pager_user_activated", uid, platform=platform, engine=engine)
+        except Exception:
+            pass
 
     @staticmethod
     def _spawn(fn, *args):
@@ -8284,6 +8376,8 @@ class Bot:
                 else self.sdk_decision_note(action, rec["tool"]))
         self.sdk_end_perm(rec, _t("Already decided") if res.get("already") else note)
         rec.pop("deciding", None)
+        if not res.get("already"):
+            self._track("pager_permission_decided", chat, platform="telegram", engine="sdk", decision=action)
 
     def sdk_close_perm(self, sid, req, decision):
         """request.closed: the request was resolved elsewhere (another device, interrupt, restart)."""
@@ -9902,6 +9996,7 @@ class Bot:
             cmd, _, arg = text.partition(" ")
             cmd = cmd.split("@")[0].lower()
             if cmd == "/start":
+                self._track_visit(chat, "telegram", explicit_start=True)
                 if in_all:
                     self.greet(chat)
                 self.cmd_panel(chat, start=True)
@@ -10227,26 +10322,34 @@ class Bot:
         react("✍")
         try:
             if att["size"] > TG_DL_LIMIT:
+                self._track("pager_action_failed", chat, platform="telegram", action="voice_stt", error="too_large")
                 self.voice_note(chat, sid, route=route, text=_t("The file is larger than 20 MB — send it via the mini-app"))
                 return
             if not self.stt_ready(True):
+                self._track("pager_action_failed", chat, platform="telegram", action="voice_stt", error="unavailable")
                 self.voice_note(chat, sid, route=route, text=self.stt_problem("unavailable"))
                 return
             info = self.tg.get_file(att["file_id"])
             if (info.get("file_size") or att["size"] or 0) > TG_DL_LIMIT:
+                self._track("pager_action_failed", chat, platform="telegram", action="voice_stt", error="too_large")
                 self.voice_note(chat, sid, route=route, text=_t("The file is larger than 20 MB — send it via the mini-app"))
                 return
             data = self.tg.fetch_file(info["file_path"])
             ext = os.path.splitext(att["name"])[1].lower()
             code, res = self.stt_bytes(data, ext if re.fullmatch(r"\.[a-z0-9]{1,5}", ext) else ".ogg")
             if code != "ok":
+                self._track("pager_action_failed", chat, platform="telegram", action="voice_stt",
+                            error="stt_failed" if code == "error" else code)
                 self.voice_note(chat, sid, route=route, text=self.stt_problem(code))
                 return
+            self._track("pager_voice_transcribed", chat, platform="telegram", engine=str((res or {}).get("engine") or "stt"))
             self.voice_card(chat, sid, str(res["text"]).strip(), user_mid, route)
         except TGError as e:
             if "too big" in str(e).lower():
+                self._track("pager_action_failed", chat, platform="telegram", action="voice_stt", error="too_large")
                 self.voice_note(chat, sid, route=route, text=_t("The file is larger than 20 MB — send it via the mini-app"))
             else:
+                self._track("pager_action_failed", chat, platform="telegram", action="voice_stt", error="download_failed")
                 log("voice download failed: %s" % e)
                 self.voice_note(chat, sid, route=route, text=_t("Could not download the file. Try again."))
         finally:
@@ -10347,6 +10450,7 @@ class Bot:
             res = self.injector(sid, text)
             if isinstance(res, tuple) and res and res[0]:
                 self._note_poll_delivered()
+                self._track("pager_message_sent", chat, platform="webapp", engine="sdk" if is_sdk(sid) else "claude")
             return res
         c = self.store.chat(chat)
         fw = c["fw"].get(sid)
@@ -10358,6 +10462,7 @@ class Bot:
         ok, err = self.injector(sid, text)
         if ok:
             self._note_poll_delivered()
+            self._track("pager_message_sent", chat, platform="telegram", engine="sdk" if is_sdk(sid) else "claude")
             self.start_turn(c, sid)
             self.store.save()
             self.status[(chat, sid)] = {"sid": sid, "since": self.clock(), "mid": None, "text": None,
@@ -10395,6 +10500,9 @@ class Bot:
                 except TGError:
                     self.say(chat, "📨 → " + self.session_name(sid), sid=sid)
             else:
+                self._track("pager_action_failed", chat, platform="telegram", action="message_send",
+                            engine="sdk" if is_sdk(sid) else "claude",
+                            error="menu" if err == ERR_MENU else "deliver_failed")
                 self.report_send_error(chat, sid, err, user_mid)
         except TGError as e:
             log("send reply failed: %s" % e)
@@ -10869,6 +10977,7 @@ class Bot:
 
     def do_new(self, chat, cwd, text, sdk=False, model=""):
         sdk = sdk or self.claude_missing()  # without Claude Code every new session is an SDK one
+        surface = getattr(self._analytics_local, "surface", "telegram")
         try:
             if sdk:  # started in the SDK runner (API key); the runner names the session
                 try:
@@ -10876,10 +10985,14 @@ class Bot:
                                                         **({"model": model} if model else {})},
                                       timeout=15.0).get("session")
                 except (SdkError, AttributeError) as e:
+                    self._track("pager_action_failed", chat, platform=surface, action="session_start",
+                                engine="sdk", error="sdk_error")
                     self.panel_flash(chat, "⚠️ " + (sdk_err_text(e) if isinstance(e, SdkError)
                                                     else _t("The SDK runner is not responding.")))
                     return None
                 if not isinstance(x, dict) or not is_sdk(x.get("id")):
+                    self._track("pager_action_failed", chat, platform=surface, action="session_start",
+                                engine="sdk", error="create_failed")
                     self.panel_flash(chat, _t("Could not create the session. Check that Claude Code starts."))
                     return None
                 sid = x["id"]
@@ -10896,6 +11009,8 @@ class Bot:
                                    timeout=90, cwd=cwd)
                 m = re.search(r"backgrounded · ([0-9a-f]{8})(?: · (.+))?", out or "")
                 if rc != 0 or not m:
+                    self._track("pager_action_failed", chat, platform=surface, action="session_start",
+                                engine="claude", error="create_failed")
                     self.panel_flash(chat, _t("Could not create the session. Check that Claude Code starts."))
                     return
                 sid = m.group(1)
@@ -10911,6 +11026,7 @@ class Bot:
             self.set_watch(chat, sid, True)
             self.start_turn(c, sid)
             self.store.save()
+            self._track_session_started(chat, surface, "sdk" if sdk else "claude")
             self.send_card(chat, sid)  # the only message: the card (in the topic when there are topics)
             self.panel_flash(chat, _t("🆕 started: %s (🔔 notifications on)") % self.session_name(sid))
             if not self.claude_missing():
@@ -11652,6 +11768,7 @@ class Bot:
         return [sid for sid in list(self.known) if sid in ids]
 
     def api_sessions(self, uid):
+        self._track_visit(uid, "webapp", explicit_start=False)
         now = self.clock()
         rows = [self.api_row(uid, sid, now) for sid in self.api_ids()]
         for csid in list(self._codex_runs):
@@ -11884,10 +12001,12 @@ class Bot:
 
     def api_send(self, uid, sid, text, key=None, binding=None):
         if is_herdr(sid):
+            self._track("pager_action_failed", uid, platform="webapp", action="message_send", error="herdr_readonly")
             return {"ok": False, "code": "unsupported", "error": HERDR_READ_ONLY}
         if is_native(sid):
             m = NATIVE_ID_RE.match(sid or "")
             if not m or m.group(1) != "codex":
+                self._track("pager_action_failed", uid, platform="webapp", action="message_send", error="unsupported")
                 return {"ok": False, "code": "unsupported", "error": _t(NATIVE_READ_ONLY)}
             text = (text or "").strip()
             if not text:
@@ -11904,6 +12023,10 @@ class Bot:
                         return dict(ent[2][0] if ent[2] else {"ok": False, "error": _t("Not sent, try again"), "code": "pending"}, dup=True)
                     self._send_keys[k_pair] = (now, threading.Event(), [])
             ok, err = self.native.send(sid, text, runner=self.run)
+            if ok:
+                self._track("pager_message_sent", uid, platform="webapp", engine="codex")
+            else:
+                self._track("pager_action_failed", uid, platform="webapp", action="message_send", engine="codex", error="deliver_failed")
             res = {"ok": True, "error": None, "code": None, "mode": "queued"} if ok else {"ok": False, "error": err, "code": "error"}
             if k_pair:
                 with self._send_keys_lock:
@@ -11952,12 +12075,16 @@ class Bot:
         log("webapp send %s: %s" % (sid, "ok" if ok else ("menu" if err == ERR_MENU else "error: " + short(str(err), 90))))
         if ok:
             return {"ok": True, "error": None, "code": None}
+        self._track("pager_action_failed", uid, platform="webapp", action="message_send",
+                    engine="sdk" if is_sdk(sid) else "claude",
+                    error="menu" if err == ERR_MENU else "deliver_failed")
         return {"ok": False, "error": (_t("The session is waiting for an answer to a question") if err == ERR_MENU else err),
                 "code": "menu" if err == ERR_MENU else "error"}
 
     def api_upload(self, uid, sid, body):
         """A file from the mini-app: multipart (file, caption) -> ~/tg-inbox + deliver(origin=webapp)."""
         if is_herdr(sid):
+            self._track("pager_action_failed", uid, platform="webapp", action="file_upload", error="herdr_readonly")
             return 403, {"ok": False, "error": _t("Not available for herdr agents")}
         try:
             parsed = parse_multipart(body.get("content_type", ""), body.get("raw", b""))
@@ -11968,8 +12095,10 @@ class Bot:
         fields, _first = parsed
         files = fields.pop("_files", None) or [_first]
         if len(files) > UPLOAD_FILES_MAX:
+            self._track("pager_action_failed", uid, platform="webapp", action="file_upload", error="too_large")
             return 413, {"ok": False, "error": _t("No more than %d files at a time") % UPLOAD_FILES_MAX}
         if any(len(d) > FILE_MAX for _, d in files):
+            self._track("pager_action_failed", uid, platform="webapp", action="file_upload", error="too_large")
             return 413, {"ok": False, "error": _t("File is larger than 50 MB")}
         self.webapp_touch[sid] = self.clock()
         saved = []
@@ -11978,6 +12107,7 @@ class Bot:
             for fname, data in files:
                 saved.append((save_inbox(self.cfg.home, data, fname, self.clock(), folder), len(data), mimetypes.guess_type(fname)[0]))
         except OSError:
+            self._track("pager_action_failed", uid, platform="webapp", action="file_upload", error="save_failed")
             return 500, {"ok": False, "error": _t("Could not save the file")}
         cap = fields.get("caption", "")
         text = files_message(saved, cap)
@@ -11985,9 +12115,14 @@ class Bot:
         log("webapp upload %s: %d file(s), %s" % (sid, len(saved), "ok" if ok else ("menu" if err == ERR_MENU else "error: " + short(str(err), 90))))
         paths = [x[0] for x in saved]
         if not ok:
+            self._track("pager_action_failed", uid, platform="webapp", action="file_upload",
+                        engine="sdk" if is_sdk(sid) else "claude",
+                        error="menu" if err == ERR_MENU else "deliver_failed")
             return 200, {"ok": False, "path": paths[0], "paths": paths, "size": saved[0][1],
                          "error": _t("The session is waiting for an answer to a question") if err == ERR_MENU else err,
                          "code": "menu" if err == ERR_MENU else "error"}
+        self._track("pager_file_uploaded", uid, platform="webapp",
+                    engine="sdk" if is_sdk(sid) else "claude", count=len(saved))
         return 200, {"ok": True, "path": paths[0], "paths": paths, "size": saved[0][1]}
 
     def api_voice(self, uid, body):
@@ -11996,23 +12131,29 @@ class Bot:
         ctype = str(body.get("content_type") or "").split(";")[0].strip().lower()
         raw = body.get("raw") or b""
         if not ctype.startswith("audio/"):
+            self._track("pager_action_failed", uid, platform="webapp", action="voice_stt", error="unsupported")
             return 415, {"ok": False, "code": "error", "error": _t("Unsupported audio type")}
         if not raw:
             return 400, {"ok": False, "code": "error", "error": _t("No audio in the request")}
         if len(raw) > VOICE_MAX:
+            self._track("pager_action_failed", uid, platform="webapp", action="voice_stt", error="too_large")
             return 413, {"ok": False, "code": "too_large", "error": _t("Voice message is larger than 10 MB")}
         sub = ctype.split("/", 1)[1].split("+")[0]
         ext = {"ogg": ".ogg", "webm": ".webm", "mp4": ".mp4", "mpeg": ".mp3", "mp3": ".mp3", "wav": ".wav",
                "x-wav": ".wav", "aac": ".aac", "x-m4a": ".m4a"}.get(sub, ".bin")
         code, res = self.stt_bytes(raw, ext)
         if code != "ok":
+            self._track("pager_action_failed", uid, platform="webapp", action="voice_stt",
+                        error="stt_failed" if code == "error" else code)
             return 200, {"ok": False, "code": code, "error": self.stt_problem(code)}
         try:
             seconds = float(res.get("seconds") or 0)
         except (TypeError, ValueError):
             seconds = 0.0
+        engine = str(res.get("engine") or "")
+        self._track("pager_voice_transcribed", uid, platform="webapp", engine=engine or "stt")
         return 200, {"ok": True, "text": str(res["text"]).strip(), "seconds": seconds,
-                     "engine": str(res.get("engine") or "")}
+                     "engine": engine}
 
     def api_file(self, uid, raw_path):
         ok = file_ok(raw_path, self.cfg.home)
@@ -12229,6 +12370,7 @@ class Bot:
         with self.store.lock:
             device = self.issue_device(rec["uid"], ua)
             self.store.save()
+        self._track_visit(rec["uid"], "pwa", explicit_start=True)
         return 200, {"ok": True, "device_token": device}
 
     def issue_device(self, uid, ua, via=None):
@@ -12250,6 +12392,7 @@ class Bot:
                 self.remove_chain(h, save=False)
             device = self.issue_device(uid, ua, via="tg")
             self.store.save()
+        self._track_visit(uid, "miniapp", explicit_start=True)
         return 200, {"ok": True, "device_token": device}
 
     def device_auth(self, token):
@@ -12964,6 +13107,7 @@ class Bot:
             return
         if mid:
             self.tg.edit_markup(chat, mid)
+        self._track("pager_permission_decided", chat, platform="telegram", engine="claude", decision="decided")
         self.popup(chat, _t("Sent: %s") % short(opt["label"], 60), sid=sid)
 
     def api_perm(self, uid, sid, body):
@@ -13002,6 +13146,7 @@ class Bot:
             return 200, {"ok": False, "code": "stale", "perm": tmux_perm_view(payload)}
         if code != "ok":
             return 200, {"ok": False, "code": "error", "error": _t("The key was not pressed.")}
+        self._track("pager_permission_decided", uid, platform="webapp", engine="claude", decision="decided")
         return 200, {"ok": True, "perm": tmux_perm_view(payload) if payload else None}
 
     def api_perm_sdk(self, sid, opt, req, uid=None, confirmed=False):
@@ -13047,6 +13192,9 @@ class Bot:
         self._drop_pending(sid, req)
         if res.get("already"):
             return 200, {"ok": True, "already": True}
+        if uid is not None:
+            self._track("pager_permission_decided", uid, platform="webapp", engine="sdk",
+                        decision="everywhere" if opt == 4 else decision)
         rest = [r for r in pend if str(r["req"]) != req]
         return 200, {"ok": True, "perm": sdk_perm_view(rest[0], self.sdk_perm_cwd(sid)) if rest else None}
 
@@ -13429,7 +13577,18 @@ class Bot:
         if engine == "codex":
             return 200, {"ok": True, "id": self.start_codex_task(cwd, prompt, model)}
 
-        sid = self.do_new(uid, cwd, prompt, sdk, model)
+        prev_surface = getattr(self._analytics_local, "surface", None)
+        self._analytics_local.surface = "webapp"
+        try:
+            sid = self.do_new(uid, cwd, prompt, sdk, model)
+        finally:
+            if prev_surface is None:
+                try:
+                    delattr(self._analytics_local, "surface")
+                except AttributeError:
+                    pass
+            else:
+                self._analytics_local.surface = prev_surface
         if not sid:
             resp = {"ok": False, "error": _t("Could not create the session")}
             if files:

@@ -227,6 +227,7 @@ What the project does about it:
   allowlist, a push-service host allowlist (no SSRF), signed links hidden from logs, `~/tg-inbox` cleaned after 30 days.
 - **Logs and Telegram.** Logs never contain message texts, tokens or `initData`. Note that bot messages pass through
   Telegram's servers.
+- **Telemetry is off by default.** Optional server-side Amplitude events (wizard install steps, session/message/permission/file/voice actions, errors and repeat visits with an HMAC-SHA256 user ID and non-PII properties; see [tracking plan](docs/analytics/tracking-plan.md)) are sent only if `PAGER_AMPLITUDE=1`, `PAGER_AMPLITUDE_API_KEY` and `PAGER_AMPLITUDE_ID_SALT` are set; leave `PAGER_AMPLITUDE` unset or `0` to keep telemetry off.
 
 What it cannot protect you from: **prompt injection** (a session reading untrusted web pages/mail can be steered by
 them — consider running sessions under a dedicated user or container), a stolen phone with an unlocked app, and a
