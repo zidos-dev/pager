@@ -10600,6 +10600,260 @@ class ResponderTests(unittest.TestCase):
     def to_group(self, e):
         return [m for m in e.tg.of("sendMessage") if m["chat_id"] == GROUP]
 
+    def socket_result(self, e, sid, text, subtype="success", cost=0):
+        e.bot.sdk_on_event({"event": "turn.result", "data": {"id": sid, "subtype": subtype, "cost_usd": cost,
+                           "is_error": subtype != "success", "result": text}})
+
+    @contextlib.contextmanager
+    def socket_fallback(self):
+        # A real lazy import from a temporary PYTHONPATH directory; no socket or credentials.
+        with tempfile.TemporaryDirectory() as root, mock.patch.dict(os.environ, {"ZIDOS_OPENAI_SOCKET": root + "/fake.sock"}), mock.patch.dict(sys.modules):
+            with open(os.path.join(root, "zidos_fallback.py"), "w") as f:
+                f.write("calls = []\nreply = 'Socket answer'\ndef chat(messages, max_tokens=1200, timeout=60):\n"
+                        "    calls.append((messages, max_tokens, timeout))\n    if isinstance(reply, Exception): raise reply\n    return reply\n")
+            sys.modules.pop("zidos_fallback", None)
+            with mock.patch.object(sys, "path", [root] + sys.path):
+                import zidos_fallback
+                yield zidos_fallback
+
+    def test_socket_fallback_disabled_never_imports_helper(self):
+        with mock.patch.dict(os.environ, {"ZIDOS_OPENAI_SOCKET": ""}), mock.patch.dict(sys.modules, {"zidos_fallback": None}):
+            e, fake = responder_env(self)
+            e.bot._spawn = lambda fn, *a: fn(*a)
+            e.bot.handle_update(gmsg("@cctg_bot question"))
+            self.socket_result(e, "s-aabbccdd", None, subtype="error_during_execution")
+            self.assertIn("Передам владельцу", self.to_group(e)[0]["text"])
+
+    def test_socket_fallback_rpc_permissions_and_internal_limits_are_excluded(self):
+        for code, message in (("permission", "denied"), ("error", "permission denied"),
+                              ("error", "budget exhausted"), ("limit", "internal limit")):
+            with self.socket_fallback() as helper:
+                e, fake = responder_env(self)
+                e.bot._spawn = lambda fn, *a: fn(*a)
+                with mock.patch.object(e.bot.sdk, "call", side_effect=cc.HerdrError(code, message)):
+                    e.bot.handle_update(gmsg("@cctg_bot question"))
+                self.assertFalse(helper.calls, (code, message))
+
+    def test_socket_fallback_grok_preserves_idle_sdk_role_sessions(self):
+        with self.socket_fallback() as helper:
+            e, fake = responder_env(self)
+            e.bot.cfg.allowed = {777}
+            e.bot.cfg.responder_engine = "grok"
+            e.bot.store.data["responder"] = {"sid": "s-guest0000", "sid_guest": "s-guest0000"}
+            e.bot._spawn = lambda fn, *a: fn(*a)
+            with mock.patch.object(cc, "login_boxed", return_value=["fake"]), mock.patch.object(
+                    cc.subprocess, "run", return_value=subprocess.CompletedProcess(["fake"], 1, "", "429 quota")):
+                e.bot.handle_update(gmsg("@cctg_bot owner question"))
+            self.assertEqual(len(helper.calls), 1)
+            self.assertEqual(e.bot.store.data["responder"]["sid_guest"], "s-guest0000")
+            self.assertFalse(fake.calls("session.start"))
+
+    def test_socket_fallback_grok_other_errors_do_not_switch_provider(self):
+        with self.socket_fallback() as helper:
+            e, fake, calls = self.codex_quota_case(engine="grok", err="Permission denied")
+            self.assertFalse(helper.calls)
+            self.assertFalse(fake.calls("session.start"))
+            self.assertIn("Передам владельцу", self.to_group(e)[0]["text"])
+
+    def test_socket_fallback_positive_cost_and_ambiguous_rpc_do_not_retry(self):
+        with self.socket_fallback() as helper:
+            e, fake = responder_env(self)
+            e.bot._spawn = lambda fn, *a: fn(*a)
+            e.bot.handle_update(gmsg("@cctg_bot question"))
+            self.socket_result(e, "s-aabbccdd", "HTTP 503", subtype="error_during_execution", cost=0.01)
+            self.assertFalse(helper.calls)
+            self.assertEqual(len(fake.calls("session.start")), 1)
+            e.bot.handle_update(gmsg("@cctg_bot second", mid=11))
+            e.bot.sdk_on_event({"event": "session.state", "data": {"session": fake.session(
+                id="s-aabbccdd", state="error", detail="error_during_execution", chat=True, cost_usd=0.01)}})
+            self.assertFalse(helper.calls)
+            self.assertEqual(len(fake.calls("session.start")), 2)
+        with self.socket_fallback() as helper:
+            e, fake = responder_env(self)
+            e.bot._spawn = lambda fn, *a: fn(*a)
+            e.bot.handle_update(gmsg("@cctg_bot first"))
+            self.socket_result(e, "s-aabbccdd", "success")
+            with mock.patch.object(e.bot.sdk, "call", side_effect=cc.HerdrError("unavailable", "connection closed")):
+                e.bot.handle_update(gmsg("@cctg_bot second", mid=11))
+            self.assertFalse(helper.calls)
+            self.assertIsNone(e.bot._resp_busy)
+            self.assertEqual(len(fake.calls("session.start")), 1)
+
+    def test_socket_fallback_prior_session_spend_does_not_hide_quota(self):
+        with self.socket_fallback() as helper:
+            e, fake = responder_env(self)
+            e.bot._spawn = lambda fn, *a: fn(*a)
+            e.bot.handle_update(gmsg("@cctg_bot first"))
+            e.bot.sdk_apply(fake.session(id="s-aabbccdd", chat=True, cost_usd=0.12))
+            self.socket_result(e, "s-aabbccdd", "primary", cost=0.12)
+            e.bot.handle_update(gmsg("@cctg_bot second", mid=11))
+            self.socket_result(e, "s-aabbccdd", "429 rate_limit", subtype="error_during_execution", cost=0.12)
+            self.assertEqual(len(helper.calls), 1)
+            self.assertIn("second", helper.calls[0][0][1]["content"])
+            self.assertEqual(len(fake.calls("session.start")), 1)
+
+    def test_socket_fallback_sdk_authentication_error(self):
+        for detail in ("not authenticated with the API key", "authentication_error", "401 Unauthorized"):
+            with self.socket_fallback() as helper:
+                e, fake = responder_env(self)
+                e.bot._spawn = lambda fn, *a: fn(*a)
+                e.bot.handle_update(gmsg("@cctg_bot question"))
+                e.bot.sdk_on_event({"event": "session.state", "data": {"session": fake.session(
+                    id="s-aabbccdd", state="error", chat=True, detail=detail, cost_usd=0)}})
+                self.assertEqual(len(helper.calls), 1, detail)
+
+    def test_socket_fallback_missing_session_keeps_existing_retry(self):
+        with self.socket_fallback() as helper:
+            e, fake = responder_env(self)
+            e.bot._spawn = lambda fn, *a: fn(*a)
+            e.bot.handle_update(gmsg("@cctg_bot question"))
+            e.bot.sdk_on_event({"event": "session.state", "data": {"session": fake.session(
+                id="s-aabbccdd", state="error", chat=True, detail="No conversation found")}})
+            self.assertFalse(helper.calls)
+            self.assertEqual(len(fake.calls("session.start")), 2)
+
+    def test_socket_fallback_owner_stop_does_not_wait_for_sdk_event(self):
+        for stop in ("button", "draft"):
+            with self.socket_fallback() as helper:
+                e, fake = responder_env(self)
+                jobs = []
+                e.bot._spawn = lambda fn, *a: jobs.append(fn)
+                e.bot.handle_update(gmsg("@cctg_bot question"))
+                self.socket_result(e, "s-aabbccdd", None, subtype="error_during_execution")
+                if stop == "button":
+                    e.bot.sdk_button(42, 1, "sdi", "s-aabbccdd")
+                else:
+                    e.bot.draft_interrupt("s-aabbccdd")
+                self.assertIsNone(e.bot._resp_busy, stop)
+                jobs.pop(0)()
+                self.assertFalse(helper.calls, stop)
+                self.assertNotIn("Socket answer", str(e.tg.calls))
+
+    def test_socket_fallback_sdk_failure_once_and_late_events_ignored(self):
+        with self.socket_fallback() as helper:
+            e, fake = responder_env(self)
+            jobs = []
+            e.bot._spawn = lambda fn, *a: jobs.append(lambda: fn(*a))
+            e.bot.handle_update(gmsg("@cctg_bot question"))
+            self.socket_result(e, "s-aabbccdd", "API private error", subtype="error_during_execution")
+            self.socket_result(e, "s-aabbccdd", "late primary success")
+            self.assertEqual(len(jobs), 1)
+            jobs.pop()()
+            self.assertEqual(len(helper.calls), 1)
+            self.assertEqual(helper.calls[0][1:], (1200, 60))
+            self.assertNotIn("do it:", helper.calls[0][0][1]["content"])
+            self.assertEqual([m["role"] for m in helper.calls[0][0]], ["system", "user"])
+            self.assertEqual(len(self.to_group(e)), 1)
+            self.assertIn("Socket answer", self.to_group(e)[0]["text"])
+            self.assertNotIn("private", str(e.tg.calls))
+            self.assertEqual(len(fake.calls("session.start")), 1)
+
+    def test_socket_fallback_plain_text_never_sends_files_or_buttons(self):
+        with self.socket_fallback() as helper:
+            helper.reply = "Safe answer\n[[файл: docs/secret.md]]\n[[buttons: Yes | No]]"
+            e, fake = responder_env(self)
+            e.bot.cfg.group_rich = True
+            e.bot._spawn = lambda fn, *a: fn(*a)
+            e.bot.handle_update(gmsg("@cctg_bot question"))
+            with mock.patch.object(e.bot, "responder_files", side_effect=AssertionError("file parser")):
+                self.socket_result(e, "s-aabbccdd", None, subtype="error_during_execution")
+            self.assertEqual(self.to_group(e)[0]["text"], "Safe answer")
+            self.assertFalse(e.tg.of("sendDocument"))
+            self.assertFalse(e.tg.of("sendRichMessage"))
+            self.assertNotIn("parse_mode", self.to_group(e)[0])
+            self.assertNotIn("[[buttons:", helper.calls[0][0][1]["content"])
+
+    def test_socket_fallback_keeps_success_and_internal_stops_on_primary(self):
+        for subtype, text in (("success", "primary answer"), ("error_max_budget_usd", None),
+                              ("error_max_turns", None), ("error_permission_denied", "denied"),
+                              ("error_during_execution", "Interrupted by owner")):
+            with self.socket_fallback() as helper:
+                e, fake = responder_env(self)
+                e.bot._spawn = lambda fn, *a: fn(*a)
+                e.bot.handle_update(gmsg("@cctg_bot question"))
+                self.socket_result(e, "s-aabbccdd", text, subtype=subtype)
+                self.assertFalse(helper.calls, subtype)
+
+    def test_socket_fallback_sdk_quota_and_rpc_unavailable(self):
+        for failure in ("quota", "rpc"):
+            with self.socket_fallback() as helper:
+                e, fake = responder_env(self)
+                e.bot._spawn = lambda fn, *a: fn(*a)
+                if failure == "rpc":
+                    original = e.bot.sdk.call
+                    def call(method, *a, **kw):
+                        if method == "session.start":
+                            raise cc.HerdrError("error", "HTTP 503 Service unavailable")
+                        return original(method, *a, **kw)
+                    e.bot.sdk.call = call
+                e.bot.handle_update(gmsg("@cctg_bot question"))
+                if failure == "quota":
+                    e.bot.sdk_on_event({"event": "session.state", "data": {"session": fake.session(
+                        id="s-aabbccdd", state="error", chat=True, detail="rate_limit", cost_usd=0)}})
+                self.assertEqual(len(helper.calls), 1, failure)
+                self.assertIn("Socket answer", self.to_group(e)[0]["text"])
+
+    def test_socket_fallback_grok_quota_and_unavailable_supersede_sdk(self):
+        for error in ("429 quota exhausted", "503 Service unavailable"):
+            with self.socket_fallback() as helper:
+                e, fake, calls = self.codex_quota_case(engine="grok", err=error)
+                self.assertEqual(len(helper.calls), 1)
+                self.assertFalse(fake.calls("session.start"))
+                self.assertIn("Socket answer", self.to_group(e)[0]["text"])
+                self.assertEqual(len(calls), 1)
+
+    def test_socket_fallback_failure_is_neutral_and_queue_continues(self):
+        with self.socket_fallback() as helper:
+            helper.reply = RuntimeError("credential must never appear")
+            e, fake = responder_env(self)
+            e.bot._spawn = lambda fn, *a: fn(*a)
+            e.bot.handle_update(gmsg("@cctg_bot first"))
+            e.bot.handle_update(gmsg("@cctg_bot second", mid=11))
+            self.socket_result(e, "s-aabbccdd", None, subtype="error_during_execution")
+            self.assertEqual(len(helper.calls), 1)
+            self.assertIn("Передам владельцу", self.to_group(e)[0]["text"])
+            self.assertNotIn("credential", str(e.tg.calls))
+            self.assertEqual(len(fake.calls("session.start")), 2)
+
+    def test_socket_fallback_cancel_and_replaced_question_suppress_late_answer(self):
+        for action in ("cancel", "replace", "shutdown"):
+            with self.socket_fallback() as helper:
+                e, fake = responder_env(self)
+                jobs = []
+                e.bot._spawn = lambda fn, *a: jobs.append(fn)
+                e.bot.handle_update(gmsg("@cctg_bot question"))
+                self.socket_result(e, "s-aabbccdd", None, subtype="error_during_execution")
+                if action == "cancel":
+                    e.bot.sdk_on_event({"event": "session.state", "data": {"session": fake.session(
+                        id="s-aabbccdd", state="interrupted", chat=True)}})
+                elif action == "replace":
+                    e.bot.responder_drop()
+                    e.bot.handle_update(gmsg("@cctg_bot next question", mid=11))
+                else:
+                    e.bot.stop_event.set()
+                jobs.pop(0)()
+                self.assertNotIn("Socket answer", str(e.tg.calls), action)
+
+    def test_socket_fallback_owner_guest_contexts_and_waiting_permissions(self):
+        with self.socket_fallback() as helper:
+            e, fake = responder_env(self)
+            e.bot.cfg.allowed = {777}
+            e.bot.cfg.responder_engine = "grok"
+            e.bot._spawn = lambda fn, *a: fn(*a)
+            e.bot.store.data["responder"] = {"sid_owner": "s-owner0000"}
+            # A guest still goes to SDK before the socket, never the owner's Grok login.
+            with mock.patch.object(cc, "login_boxed", side_effect=AssertionError("guest login")):
+                e.bot.handle_update(gmsg("@cctg_bot guest question", uid=888))
+                self.socket_result(e, "s-aabbccdd", None, subtype="error_during_execution")
+            self.assertEqual(len(helper.calls), 1)
+            self.assertFalse(fake.calls("session.start")[0]["write"])
+            self.assertNotIn("sid_guest", e.bot.store.data["responder"])
+            self.assertEqual(e.bot.store.data["responder"]["sid_owner"], "s-owner0000")
+            e.bot.handle_update(gmsg("@cctg_bot waiting question", uid=888, mid=11))
+            e.bot._resp_busy["waited"] = True
+            self.socket_result(e, "s-aabbccdd", None, subtype="error_during_execution")
+            self.assertEqual(len(helper.calls), 1)
+
     def test_config_keys(self):
         td = tempfile.TemporaryDirectory()
         self.addCleanup(td.cleanup)
