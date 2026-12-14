@@ -269,8 +269,14 @@
     .pg-guide-p>.pg-guide-context{font-size:14px;line-height:20px;color:var(--muted,var(--ink))}
     .in-tg .pg-guide-layer .pg-guide-tag,.in-tg .pg-guide-p>.pg-guide-context{color:var(--ink)}
     .pg-guide-p>code{font:15px/21px ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;border-radius:6px;background:var(--soft);color:var(--ink)}
-    .pg-guide-layer .pg-guide-card button{min-width:44px;min-height:44px;height:auto;padding:10px 12px;border:0;border-radius:10px;font-family:inherit;font-size:15px;line-height:21px;font-weight:500;background:transparent;color:var(--ink)}
+    .pg-guide-layer .pg-guide-card button{min-width:44px;min-height:44px;height:auto;padding:10px 12px;border:0;border-radius:10px;font-family:inherit;font-size:15px;line-height:21px;font-weight:500;background:transparent;color:var(--ink);transition:background-color 150ms var(--m-fade,ease-out)}
     .pg-guide-layer .pg-guide-card .pg-guide-next{background:var(--action,var(--ink));color:var(--action-ink,var(--panel))}
+    @media (hover:hover){
+      .pg-guide-layer .pg-guide-card button:hover{background:color-mix(in srgb,var(--ink) 8%,transparent)}
+      .pg-guide-layer .pg-guide-card .pg-guide-next:hover{background:color-mix(in srgb,var(--action,var(--ink)) 86%,var(--action-ink,var(--panel)))}
+    }
+    .pg-guide-layer .pg-guide-card button:active{background:color-mix(in srgb,var(--ink) 22%,transparent)}
+    .pg-guide-layer .pg-guide-card .pg-guide-next:active{background:color-mix(in srgb,var(--action,var(--ink)) 72%,var(--action-ink,var(--panel)))}
     .pg-guide-layer .pg-guide-spot{border-color:var(--ink)}
     .pg-guide-layer .pg-guide-card button:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
     .pg-guide-layer .pg-guide-card button:focus:not(:focus-visible){outline:none}
@@ -279,7 +285,7 @@
 
   var idx = 0;
   function paint(){
-    if (layer.hidden) return;
+    if (layer.hidden || layer.hasAttribute('data-closing')) return;
     var st = steps[idx];
     layer.querySelector(".pg-guide-prev").hidden = idx === 0;
     layer.querySelector(".pg-guide-next").textContent = idx === steps.length - 1 ? (isRu ? "Готово" : "Done") : (isRu ? "Дальше" : "Next");
@@ -341,10 +347,27 @@
     }
     // The entire empty state includes a launch button and can fill a landscape WebView.
     positionGuide(t.matches('#list .empty') ? t.querySelector('.et') || t : t);
+    setGuideInert(true);
   }
   let guideTarget = null;
   let guideOpener = null;
   let deferredStep = null;
+  let guideInertEls = [];
+  let guideCloseTimer = 0;
+  function setGuideInert(on) {
+    for (const el of guideInertEls) {
+      if (el.isConnected) el.inert = false;
+    }
+    guideInertEls = [];
+    if (!on) return;
+    const session = document.getElementById('session-screen');
+    const keepSession = session && !session.hidden && guideTarget && session.contains(guideTarget);
+    document.querySelectorAll('body > main, #fab, #lab-fcap, .lbar, .pane-empty').forEach(el => {
+      if (el === layer || (keepSession && el === session) || el.inert) return;
+      el.inert = true;
+      guideInertEls.push(el);
+    });
+  }
   function nativeDialogOpen() {
     return [...document.querySelectorAll('[role="dialog"]')].some(el => el !== layer && !el.closest('.lab-ask-root:not([data-state="open"])') && el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().height > 0);
   }
@@ -383,12 +406,12 @@
   });
   // A highlighted action remains explanatory while the guide is open.
   for (const event of ['pointerdown', 'click']) addEventListener(event, e => {
-    if (!layer.hidden && e.target.closest('#s-send, #s-mic, .lo-mic, [data-a="perm"], .lab-ask-opt')) {
+    if (!layer.hidden && !layer.hasAttribute('data-closing') && e.target.closest('#s-send, #s-mic, .lo-mic, [data-a="perm"], .lab-ask-opt')) {
       e.preventDefault(); e.stopImmediatePropagation();
     }
   }, true);
   addEventListener('keydown', (e) => {
-    if (layer.hidden) return;
+    if (layer.hidden || layer.hasAttribute('data-closing')) return;
     // The session has a document-wide submit shortcut, even when focus is on Next.
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
       e.preventDefault(); e.stopImmediatePropagation(); return;
@@ -399,21 +422,56 @@
       e.preventDefault(); layer.querySelector(e.key === 'ArrowRight' ? '.pg-guide-next' : '.pg-guide-prev').click();
     } else if (e.key === 'Tab') {
       const controls = [...layer.querySelectorAll('button')].filter(b => !b.hidden);
-      if (guideTarget && guideTarget.matches('a,button,input,textarea,select') && !guideTarget.disabled) controls.push(guideTarget);
       const current = controls.indexOf(document.activeElement);
       e.preventDefault(); controls[current < 0 ? (e.shiftKey ? controls.length - 1 : 0) : (current + (e.shiftKey ? -1 : 1) + controls.length) % controls.length].focus();
     }
   }, true);
-  function openG(n){ if (!document.documentElement.hasAttribute("data-voice")) return; if (nativeDialogOpen() || document.documentElement.matches('.lo-on:not(.lo-rest)')) { deferredStep = n; return; } deferredStep = null; offered = true; idx = Math.max(0, Math.min(steps.length - 1, Number(n) || 0)); if (layer.hidden) guideOpener = document.activeElement; layer.hidden = false;
-    try { localStorage.setItem('zidos_pager_guide_v1', '1'); } catch {} layer.querySelector('.pg-guide-next').focus({preventScroll:true}); setTimeout(() => { paint(); if (!layer.hidden) layer.querySelector('.pg-guide-next').scrollIntoView({block:'nearest', inline:'nearest', behavior:'instant'}); }, 50); }
-  function closeG(){
+  function hideGuideNow(){
+    clearTimeout(guideCloseTimer); guideCloseTimer = 0;
+    layer.removeAttribute('data-closing');
     layer.hidden = true;
+    guideTarget = null;
+    setGuideInert(false);
+  }
+  function openG(n){
+    if (!document.documentElement.hasAttribute("data-voice")) return;
+    if (nativeDialogOpen() || document.documentElement.matches('.lo-on:not(.lo-rest)')) { deferredStep = n; return; }
+    deferredStep = null; offered = true; idx = Math.max(0, Math.min(steps.length - 1, Number(n) || 0));
+    const wasClosing = layer.hasAttribute('data-closing');
+    clearTimeout(guideCloseTimer); guideCloseTimer = 0;
+    if (wasClosing) layer.removeAttribute('data-closing');
+    if (layer.hidden || wasClosing) guideOpener = document.activeElement;
+    layer.hidden = false;
+    try { localStorage.setItem('zidos_pager_guide_v1', '1'); } catch {}
+    paint();
+    layer.querySelector('.pg-guide-next').focus({preventScroll:true});
+    setTimeout(() => { paint(); if (!layer.hidden && !layer.hasAttribute('data-closing')) layer.querySelector('.pg-guide-next').scrollIntoView({block:'nearest', inline:'nearest', behavior:'instant'}); }, 50);
+  }
+  function closeG(){
+    if (layer.hidden || layer.hasAttribute('data-closing')) return;
+    clearTimeout(guideCloseTimer); guideCloseTimer = 0;
+    setGuideInert(false);
     const session = document.getElementById('session-screen');
     const inSession = session && !session.hidden;
     const fallback = inSession ? document.getElementById('s-more') : anchorEl;
     const opener = guideOpener && guideOpener.isConnected && guideOpener.matches('a,button,input,textarea,select,[tabindex]') && guideOpener.offsetWidth && guideOpener.offsetHeight && getComputedStyle(guideOpener).visibility !== 'hidden' && !(guideOpener === anchorEl && inSession) ? guideOpener : fallback;
     if (opener) opener.focus({preventScroll:true});
     try { localStorage.setItem("zidos_pager_guide_v1", "1"); } catch(e){}
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      layer.hidden = true;
+      return;
+    }
+    layer.setAttribute('data-closing', '');
+    const finish = () => {
+      clearTimeout(guideCloseTimer); guideCloseTimer = 0;
+      if (!layer.hasAttribute('data-closing')) return;
+      layer.removeAttribute('data-closing');
+      layer.hidden = true;
+    };
+    layer.addEventListener('transitionend', e => {
+      if (e.target === layer && e.propertyName === 'opacity') finish();
+    }, { once: true });
+    guideCloseTimer = setTimeout(finish, 220);
   }
 
   document.addEventListener("pager:guide", function(){ openG(0); });
@@ -433,7 +491,7 @@
   // Opening the session translates its children without scrolling or resizing them.
   new MutationObserver(function(){
     if (document.documentElement.matches('.lo-on:not(.lo-rest)')) {
-      if (!layer.hidden) { deferredStep = idx; layer.hidden = true; guideTarget = null; }
+      if (!layer.hidden) { deferredStep = idx; hideGuideNow(); }
       return;
     }
     if (deferredStep !== null) openG(deferredStep);
@@ -445,7 +503,7 @@
     if (records.every(record => layer.contains(record.target))) return;
     if (nativeDialogOpen()) {
       // Let pending questions keep their controls and focus until the user finishes.
-      if (!layer.hidden) { deferredStep = idx; layer.hidden = true; guideTarget = null; }
+      if (!layer.hidden) { deferredStep = idx; hideGuideNow(); }
     } else if (deferredStep !== null) openG(deferredStep);
     else if (!offered) offerGuide();
     if (!layer.hidden) requestAnimationFrame(paint);
