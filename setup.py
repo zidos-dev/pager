@@ -173,6 +173,7 @@ class Wizard:
         self.api_base = os.environ.get("TG_API_BASE", "https://api.telegram.org").rstrip("/")
         self._analytics_id = secrets.token_hex(16)
         self._analytics = analytics_client if analytics_client is not None else analytics.AmplitudeClient.from_environ()
+        analytics.scrub_environ()
 
     def _track(self, event_type, **props):
         """Emit an optional non-PII wizard analytics event; never raises."""
@@ -251,6 +252,7 @@ class Wizard:
             kv.setdefault(k, []).append(v)
         osn = t.os or (kv.get("os") or [""])[0]
         t.os = osn
+        os_prop = analytics.sanitize_enum_value("os", osn)
         hint = ""
         py = (kv.get("py") or [""])[0]
         no = set(kv.get("no", []))
@@ -275,10 +277,10 @@ class Wizard:
                "existing": "existing" in kv, "sudo": "sudo" in kv, "fix": fix, "hint": hint, "error": ""}
         if missing:
             t.close()
-            self._track("pager_wizard_failed", step="target", mode=mode, os=osn, error="missing")
+            self._track("pager_wizard_failed", step="target", mode=mode, os=os_prop, error="missing")
             return {**res, "ok": False, "error": "missing"}
         self.target, self.info = t, {"mode": mode, "os": osn, "claude": "claude" in kv}
-        self._track("pager_wizard_completed", step="target", mode=mode, os=osn)
+        self._track("pager_wizard_completed", step="target", mode=mode, os=os_prop)
         return res
 
     def set_bot(self, b):
@@ -369,7 +371,7 @@ class Wizard:
 
     def set_model(self, b):
         prov = b.get("provider")
-        prov_name = str(prov or "")
+        prov_name = analytics.sanitize_enum_value("provider", prov)
         if prov == CLAUDE_LOGIN["id"]:  # no key: the installer checks `claude auth status` on the target
             model = str(b.get("model") or CLAUDE_LOGIN["model"]).strip()
             if not re.fullmatch(r"[A-Za-z0-9._:/-]{1,120}", model):
@@ -448,7 +450,8 @@ class Wizard:
     def _install(self, b, job):
         t, m = self.target, self.model
         secrets_ = [self.token, m.get("key")]
-        prov = str(m.get("provider") or "")
+        prov = analytics.sanitize_enum_value("provider", m.get("provider"))
+        os_prop = analytics.sanitize_enum_value("os", t.os)
         existing = False
         stage = "init"
 
@@ -472,7 +475,7 @@ class Wizard:
         try:
             dar = t.os == "Darwin"
             existing = t.run(LEGACY_EXISTING_CHECK)[0] == 0
-            self._track("pager_install_started", mode=t.mode, os=t.os, provider=prov, update=existing)
+            self._track("pager_install_started", mode=t.mode, os=os_prop, provider=prov, update=existing)
             stage = "upload_code"
             step("upload code", "mkdir -p ~/zidos-pager && tar -xzf - -C ~/zidos-pager", code_tar())
             tokf, keyf, briefp = f'"{CONF}/token.env"', f'"{CONF}/sdk-key.env"', f'"{CONF}/brief.md"'
@@ -543,11 +546,11 @@ class Wizard:
                 stage = "wsl_keepalive"
                 self._wsl_keepalive(t, log)
             job["ok"] = True
-            self._track("pager_install_completed", mode=t.mode, os=t.os, provider=prov, update=existing)
+            self._track("pager_install_completed", mode=t.mode, os=os_prop, provider=prov, update=existing)
         except Exception as e:  # noqa: BLE001
             job["error"] = str(e)
             log("error: " + str(e))
-            self._track("pager_install_failed", mode=t.mode, os=t.os, provider=prov, update=existing, error=stage)
+            self._track("pager_install_failed", mode=t.mode, os=os_prop, provider=prov, update=existing, error=stage)
         job["done"] = True
 
 
@@ -709,9 +712,9 @@ def main():
         pass
     finally:
         srv.server_close()
-        srv.wizard._analytics.close(flush=True)
         if srv.wizard.target:
             srv.wizard.target.close()
+        srv.wizard._analytics.close(flush=True, flush_timeout=3.0)
 
 
 if __name__ == "__main__":

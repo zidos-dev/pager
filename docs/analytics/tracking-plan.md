@@ -19,7 +19,7 @@ Delivery details:
 ## Identity & Privacy (What We Never Send)
 
 - `user_id` is always `HMAC-SHA256(PAGER_AMPLITUDE_ID_SALT, internal_id)` in lowercase hex (never raw Telegram `chat_id`, user ID, or username). For the local setup wizard before owner confirmation, `internal_id` is an ephemeral per-run random token.
-- All event properties pass through an explicit allowlist (`analytics.ALLOWED_PROPS`), control characters/newlines are collapsed, and every string property is truncated to ≤ 128 characters before serialization.
+- All event properties pass through both a key allowlist (`analytics.ALLOWED_PROPS`) and strict per-property value validation (`analytics.ENUM_PROPS` / regex / type checks; unknown enum or `error` values normalize to `"other"`).
 - **Never sent:** message texts, prompts, assistant replies, file paths, file contents, directory names, user names, `@username`, emails, raw `chat_id`, tokens, API keys, SSH hostnames, or raw exception messages.
 
 ## Events
@@ -45,19 +45,19 @@ Naming convention: `pager_<object>_<action>`. Every event listed below matches `
 
 ## Allowed Properties Reference
 
-All property keys are restricted to `analytics.ALLOWED_PROPS`:
+All property keys are restricted to `analytics.ALLOWED_PROPS`, and every value is validated before enqueuing:
 
-- `platform` (`str`): `"wizard"`, `"telegram"`, `"pwa"`, `"miniapp"`, `"webapp"`
-- `locale` (`str`): `"en"`, `"ru"`
-- `role` (`str`): `"console"`, `"responder"`
-- `engine` (`str`): `"claude"`, `"sdk"`, `"codex"`, or STT engine identifier (e.g. `"local"`, `"groq"`, `"openai"`, `"stt"`)
-- `decision` (`str`): `"allow"`, `"deny"`, `"always"`, `"everywhere"`, `"decided"`
-- `step` (`str`): `"target"`, `"bot"`, `"owner"`, `"model"`
-- `mode` (`str`): `"local"`, `"ssh"`, `"wsl"`
-- `os` (`str`): `"Linux"`, `"Darwin"`, `"Windows"`
-- `provider` (`str`): model preset ID (`"claude_login"`, `"anthropic"`, etc.)
-- `update` (`bool`): whether the installer updated an existing Pager installation
-- `is_first` (`bool`): whether this is the user's first start or first session
-- `action` (`str`): `"session_start"`, `"message_send"`, `"file_upload"`, `"voice_stt"`
-- `error` (`str`): bounded static error/stage code (never raw exception text or user input)
-- `count` (`int`): count of uploaded files in `pager_file_uploaded`
+- `platform` (`str`): `"wizard"`, `"telegram"`, `"pwa"`, `"miniapp"`, `"webapp"` (unknown → `"other"`)
+- `locale` (`str`): `"en"`, `"ru"` (validated against `^[a-z]{2}(-[A-Z]{2})?$`)
+- `role` (`str`): `"console"`, `"responder"` (unknown → `"other"`)
+- `engine` (`str`): `"claude"`, `"sdk"`, `"codex"`, `"local"`, `"groq"`, `"openai"`, `"stt"` (unknown → `"other"`)
+- `decision` (`str`): `"allow"`, `"deny"`, `"always"`, `"everywhere"`, `"decided"` (unknown → `"other"`)
+- `step` (`str`): `"target"`, `"bot"`, `"owner"`, `"model"` (unknown → `"other"`)
+- `mode` (`str`): `"local"`, `"ssh"`, `"wsl"` (unknown → `"other"`)
+- `os` (`str`): `"Linux"`, `"Darwin"`, `"Windows"` (unknown → `"other"`)
+- `provider` (`str`): `"claude_login"`, `"deepseek"`, `"glm"`, `"kimi"`, `"openrouter"`, `"anthropic"`, `"custom"`, `"grok"`, `"gemini"` (unknown → `"other"`)
+- `update` (`bool`): `true`, `false` (`bool`; unknown → `"other"`)
+- `is_first` (`bool`): `true`, `false` (`bool`; whether this is the user's first start or first session)
+- `action` (`str`): `"session_start"`, `"message_send"`, `"file_upload"`, `"voice_stt"` (unknown → `"other"`)
+- `error` (`str`): static error/stage code matching `^[a-z0-9_.:-]{1,64}$` (otherwise `"other"`; never raw exception text or user input)
+- `count` (`int`): non-negative integer (`int >= 0`), count of uploaded files in `pager_file_uploaded`

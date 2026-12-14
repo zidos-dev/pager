@@ -76,7 +76,24 @@ ALLOWED_PROPS = frozenset({
     "count",
 })
 
-_CTRL_OR_WS_RE = re.compile(r"[\x00-\x1f\x7f\u2028\u2029\s]+")
+ENUM_PROPS = {
+    "platform": frozenset({"wizard", "telegram", "pwa", "miniapp", "webapp"}),
+    "role": frozenset({"console", "responder"}),
+    "engine": frozenset({"claude", "sdk", "codex", "local", "groq", "openai", "stt"}),
+    "decision": frozenset({"allow", "deny", "always", "everywhere", "decided"}),
+    "step": frozenset({"target", "bot", "owner", "model"}),
+    "mode": frozenset({"local", "ssh", "wsl"}),
+    "provider": frozenset({
+        "claude_login", "deepseek", "glm", "kimi", "openrouter",
+        "anthropic", "custom", "grok", "gemini",
+    }),
+    "os": frozenset({"Linux", "Darwin", "Windows"}),
+    "action": frozenset({"session_start", "message_send", "file_upload", "voice_stt"}),
+    "update": frozenset({True, False}),
+}
+
+_ERROR_RE = re.compile(r"\A[a-z0-9_.:-]{1,64}\Z")
+_LOCALE_RE = re.compile(r"\A[a-z]{2}(?:-[A-Z]{2})?\Z")
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -129,15 +146,29 @@ def hash_user_id(salt, raw_user_id):
     return hmac.new(salt.encode("utf-8"), raw.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
-def _clean_prop_str(value):
-    """Bound raw string before regex, collapse newlines/controls, truncate to <=128 chars."""
-    bounded = value[:MAX_RAW_PROP_LEN]
-    collapsed = _CTRL_OR_WS_RE.sub(" ", bounded).strip()
-    return collapsed[:MAX_PROP_LEN]
+def scrub_environ(environ=None):
+    """Remove all PAGER_AMPLITUDE* variables from environ so child processes do not inherit them."""
+    env = os.environ if environ is None else environ
+    for k in [key for key in list(env) if key.startswith("PAGER_AMPLITUDE")]:
+        env.pop(k, None)
+
+
+def sanitize_enum_value(key, value):
+    """Return allowlisted enum value for key, or 'other' when unknown."""
+    allowed = ENUM_PROPS.get(key)
+    if allowed is None:
+        return "other"
+    if key == "update":
+        return value if isinstance(value, bool) else "other"
+    if isinstance(value, str):
+        bounded = value[:MAX_RAW_PROP_LEN]
+        if bounded in allowed:
+            return bounded
+    return "other"
 
 
 def sanitize_properties(props):
-    """Keep only allowlisted keys with sanitized, length-bounded scalar values."""
+    """Keep only allowlisted keys with strictly validated, bounded scalar values."""
     if not isinstance(props, dict):
         return {}
     out = {}
@@ -145,17 +176,29 @@ def sanitize_properties(props):
         if key not in props:
             continue
         val = props[key]
-        if isinstance(val, bool):
-            out[key] = val
-        elif isinstance(val, int):
-            out[key] = val
-        elif isinstance(val, float):
-            if math.isfinite(val):
+        if val is None:
+            continue
+        if key == "update":
+            out[key] = val if isinstance(val, bool) else "other"
+        elif key in ENUM_PROPS:
+            out[key] = sanitize_enum_value(key, val)
+        elif key == "error":
+            if isinstance(val, str):
+                bounded = val[:MAX_RAW_PROP_LEN]
+                out[key] = bounded if _ERROR_RE.fullmatch(bounded) else "other"
+            else:
+                out[key] = "other"
+        elif key == "count":
+            if isinstance(val, int) and not isinstance(val, bool) and val >= 0:
                 out[key] = val
-        elif isinstance(val, str):
-            cleaned = _clean_prop_str(val)
-            if cleaned:
-                out[key] = cleaned
+        elif key == "is_first":
+            if isinstance(val, bool):
+                out[key] = val
+        elif key == "locale":
+            if isinstance(val, str):
+                bounded = val[:MAX_RAW_PROP_LEN]
+                if _LOCALE_RE.fullmatch(bounded):
+                    out[key] = bounded
     return out
 
 
@@ -276,7 +319,7 @@ class AmplitudeClient:
         except Exception:
             pass
 
-    def _send_batch(self, events):
+    def _send_batch(self, events, deadline=None):
         """Send one bounded batch to Amplitude EU HTTP V2 API. Never raises."""
         if not self.enabled or not events:
             return True
@@ -299,10 +342,16 @@ class AmplitudeClient:
         )
 
         for attempt in range(self.max_retries + 1):
+            req_timeout = self.timeout
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0.0:
+                    return False
+                req_timeout = min(self.timeout, remaining)
             retryable = False
             err_msg = None
             try:
-                with self._opener.open(req, timeout=self.timeout) as resp:
+                with self._opener.open(req, timeout=req_timeout) as resp:
                     status = int(getattr(resp, "status", None) or resp.getcode() or 0)
                     resp.read(MAX_RESPONSE_BYTES)
                 if 200 <= status < 300:
@@ -329,7 +378,17 @@ class AmplitudeClient:
                 err_msg = "analytics: send failed (%s)" % type(e).__name__
 
             if retryable and attempt < self.max_retries:
-                if self._stop.wait(self.retry_delay):
+                wait_s = self.retry_delay
+                if deadline is not None:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0.05:
+                        self._safe_log(err_msg)
+                        return False
+                    wait_s = min(wait_s, remaining)
+                if self._stop.wait(wait_s):
+                    self._safe_log(err_msg)
+                    return False
+                if deadline is not None and time.monotonic() >= deadline:
                     self._safe_log(err_msg)
                     return False
                 continue
@@ -337,21 +396,28 @@ class AmplitudeClient:
             return False
         return False
 
-    def flush(self, max_batches=None):
+    def flush(self, max_batches=None, timeout=None):
         """Synchronously drain queued events in bounded batches. Returns count of sent events."""
         if not self.enabled:
             return 0
+        deadline = None
+        if timeout is not None:
+            deadline = time.monotonic() + max(0.0, float(timeout))
         sent = 0
         batches = 0
         while True:
             if max_batches is not None and batches >= max_batches:
                 break
+            if deadline is not None and time.monotonic() >= deadline:
+                break
             batch = self._pop_batch()
             if not batch:
                 break
             batches += 1
-            if self._send_batch(batch):
+            if self._send_batch(batch, deadline=deadline):
                 sent += len(batch)
+            elif deadline is not None and time.monotonic() >= deadline:
+                break
         return sent
 
     def _run_loop(self):
@@ -365,11 +431,14 @@ class AmplitudeClient:
             except Exception:
                 self._safe_log("analytics: worker error")
 
-    def close(self, flush=False, join_timeout=2.0):
-        """Stop background thread cleanly (optional final flush)."""
+    def close(self, flush=False, join_timeout=2.0, flush_timeout=HTTP_TIMEOUT_SECONDS):
+        """Stop background thread cleanly (optional time-bounded final flush)."""
+        deadline = None
         if flush and self.enabled:
+            budget = max(0.0, min(float(flush_timeout), HTTP_TIMEOUT_SECONDS))
+            deadline = time.monotonic() + budget
             try:
-                self.flush()
+                self.flush(timeout=budget)
             except Exception:
                 pass
         self._stop.set()
@@ -377,4 +446,7 @@ class AmplitudeClient:
         with self._lock:
             worker = self._worker
         if worker is not None and worker.is_alive() and worker is not threading.current_thread():
-            worker.join(timeout=join_timeout)
+            wait_join = float(join_timeout)
+            if deadline is not None:
+                wait_join = min(wait_join, max(0.0, deadline - time.monotonic()))
+            worker.join(timeout=wait_join)

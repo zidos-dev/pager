@@ -10,6 +10,7 @@ import re
 import socket
 import sys
 import tempfile
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -185,16 +186,24 @@ class TestAnalyticsModule(unittest.TestCase):
             enabled=True, api_key=self.API_KEY, id_salt=self.SALT,
             opener=opener, auto_start=False, max_queue_size=1000, max_batch_size=50,
         )
-        # Huge string with newlines & control characters
-        long_val = "line1\r\nline2\t\x00" + ("x" * 2000)
-        client.track("pager_user_started", 7, {"platform": long_val, "error": "1.0\n\r2"})
+        # Worst-case 2 MB input with unique substrings (no early match) must be bounded before regex
+        huge_unique = "".join(f"{i:08x}" for i in range(262144))
+        t0 = time.monotonic()
+        client.track("pager_wizard_failed", 7, {
+            "platform": huge_unique,
+            "error": huge_unique,
+            "provider": huge_unique,
+            "os": huge_unique,
+            "locale": huge_unique,
+        })
+        self.assertLess(time.monotonic() - t0, 0.5)
         self.assertEqual(client.flush(), 1)
         props = opener.calls[0]["payload"]["events"][0]["event_properties"]
-        self.assertLessEqual(len(props["platform"]), analytics.MAX_PROP_LEN)
-        self.assertNotIn("\n", props["platform"])
-        self.assertNotIn("\r", props["platform"])
-        self.assertNotIn("\x00", props["platform"])
-        self.assertEqual(props["error"], "1.0 2")
+        self.assertEqual(props["platform"], "other")
+        self.assertEqual(props["error"], "other")
+        self.assertEqual(props["provider"], "other")
+        self.assertEqual(props["os"], "other")
+        self.assertNotIn("locale", props)
 
         # Queue bounded at 1000: excess events dropped cleanly
         opener.calls.clear()
@@ -216,6 +225,87 @@ class TestAnalyticsModule(unittest.TestCase):
         self.assertTrue(client._send_batch(fake_events))
         self.assertEqual(len(opener.calls), 1)
         self.assertEqual(len(opener.calls[0]["payload"]["events"]), 50)
+
+    def test_property_value_allowlists_and_validation(self):
+        # Paths, emails, arbitrary strings in enum/error props normalize to "other"
+        sanitized = analytics.sanitize_properties({
+            "platform": "unknown_ui",
+            "role": "superadmin",
+            "engine": "arbitrary_engine",
+            "decision": "sudo",
+            "step": "secret_step",
+            "mode": "telnet",
+            "provider": "alice@example.com\nx",
+            "os": "FreeBSD 14.0",
+            "action": "rm_rf",
+            "update": "yes",
+            "error": "/home/x/.ssh/id_rsa",
+            "count": -1,
+            "is_first": "true",
+            "locale": "en_US",
+        })
+        self.assertEqual(sanitized, {
+            "platform": "other",
+            "role": "other",
+            "engine": "other",
+            "decision": "other",
+            "step": "other",
+            "mode": "other",
+            "provider": "other",
+            "os": "other",
+            "action": "other",
+            "update": "other",
+            "error": "other",
+        })
+
+        # Valid values pass strictly
+        valid = analytics.sanitize_properties({
+            "platform": "telegram",
+            "role": "console",
+            "engine": "sdk",
+            "decision": "everywhere",
+            "step": "model",
+            "mode": "ssh",
+            "provider": "anthropic",
+            "os": "Linux",
+            "action": "voice_stt",
+            "update": True,
+            "error": "http.429:rate_limit-1",
+            "count": 0,
+            "is_first": False,
+            "locale": "en-US",
+        })
+        self.assertEqual(valid, {
+            "platform": "telegram",
+            "role": "console",
+            "engine": "sdk",
+            "decision": "everywhere",
+            "step": "model",
+            "mode": "ssh",
+            "provider": "anthropic",
+            "os": "Linux",
+            "action": "voice_stt",
+            "update": True,
+            "error": "http.429:rate_limit-1",
+            "count": 0,
+            "is_first": False,
+            "locale": "en-US",
+        })
+
+        # Edge cases: bool vs int for count, error >64 chars, uppercase/space in error, invalid locale
+        edge = analytics.sanitize_properties({
+            "count": True,
+            "is_first": 1,
+            "error": "a" * 65,
+            "locale": "/etc/passwd",
+        })
+        self.assertEqual(edge, {"error": "other"})
+        self.assertEqual(analytics.sanitize_properties({"error": "1.0\n\r2"}), {"error": "other"})
+        self.assertEqual(analytics.sanitize_properties({"error": "RuntimeError"}), {"error": "other"})
+
+        # Provider enum matches MODEL_PRESETS + CLAUDE_LOGIN
+        expected_providers = set(cc.MODEL_PRESETS.keys()) | {cc.CLAUDE_LOGIN["id"]}
+        self.assertTrue(expected_providers.issubset(analytics.ENUM_PROPS["provider"]))
 
     def test_failures_do_not_raise_bounded_retry_and_no_secrets_in_logs(self):
         uid = 555111222
@@ -337,6 +427,24 @@ class TestAnalyticsModule(unittest.TestCase):
         plan_props = set(re.findall(r"^-\s*`([a-z_]+)`\s*\(`(?:str|bool|int|float)`\):", text, re.MULTILINE))
         self.assertEqual(plan_props, analytics.ALLOWED_PROPS)
 
+        prop_lines = {
+            m.group(1): m.group(2)
+            for m in re.finditer(r"^-\s*`([a-z_]+)`\s*\(`(?:str|bool|int|float)`\):\s*(.+)$", text, re.MULTILINE)
+        }
+        for prop, allowed in analytics.ENUM_PROPS.items():
+            line = prop_lines[prop]
+            self.assertIn('"other"', line, prop)
+            if prop == "update":
+                self.assertIn("bool", line, prop)
+            else:
+                for val in allowed:
+                    self.assertIn(f'"{val}"', line, f"{prop}: {val}")
+        self.assertIn("^[a-z0-9_.:-]{1,64}$", prop_lines["error"])
+        self.assertIn('"other"', prop_lines["error"])
+        self.assertIn("^[a-z]{2}(-[A-Z]{2})?$", prop_lines["locale"])
+        self.assertIn("int >= 0", prop_lines["count"])
+        self.assertIn("`bool`", prop_lines["is_first"])
+
         code_events = set()
         for fname in ("zidos_pager.py", "setup.py"):
             tree = ast.parse((Path(ROOT) / fname).read_text(encoding="utf-8"), filename=fname)
@@ -396,12 +504,12 @@ class TestAnalyticsModule(unittest.TestCase):
 
         # Owner confirm fail + success -> pager_wizard_failed / pager_wizard_completed(step="owner")
         w.owner_code = "ABCD2345"
-        w.owner_cand = {"id": 777, "name": "Alice Secret", "username": "alice_s"}
-        self.assertFalse(w.get_owner({"confirm": 888})["ok"])
-        self.assertTrue(w.get_owner({"confirm": 777})["ok"])
+        w.owner_cand = {"id": 777001122, "name": "Alice Secret", "username": "alice_s"}
+        self.assertFalse(w.get_owner({"confirm": 888001122})["ok"])
+        self.assertTrue(w.get_owner({"confirm": 777001122})["ok"])
 
-        # Model fail + success -> pager_wizard_failed / pager_wizard_completed(step="model")
-        self.assertFalse(w.set_model({"provider": "nonexistent_prov"})["ok"])
+        # Model fail (email in provider -> normalized to "other") + success -> pager_wizard_failed / completed
+        self.assertFalse(w.set_model({"provider": "alice@example.com\nx"})["ok"])
         self.assertTrue(w.set_model({"provider": setup_mod.CLAUDE_LOGIN["id"]})["ok"])
 
         # Install success -> pager_install_started + pager_install_completed
@@ -437,11 +545,132 @@ class TestAnalyticsModule(unittest.TestCase):
                 ("pager_install_failed", "upload_code"),
             ],
         )
+        self.assertEqual(events[6]["event_properties"]["provider"], "other")
         for secret in (
             "secret-host.internal", "123456:ABCDEFGHIJKLMNOPQRSTUVWXYZ012345",
-            "Alice Secret", "alice_s", "secret_bot", "777",
+            "Alice Secret", "alice_s", "secret_bot", "777001122", "alice@example.com",
         ):
             self.assertNotIn(secret, raw_body)
+
+        # Arbitrary uname -s from target host is normalized to "other" in wizard events
+        opener.calls.clear()
+
+        class _WeirdOSTarget(_FakeTarget):
+            os = ""
+
+            def run(self, cmd, stdin=None, timeout=60):
+                if "uname -s" in cmd:
+                    return 0, "os=FreeBSD\npy=3.12\nclaude=1\nsystemd=1\n"
+                return 1, ""
+
+        with mock.patch.object(setup_mod, "Target", return_value=_WeirdOSTarget()):
+            self.assertTrue(w.set_target({"mode": "ssh", "host": "bsd.internal"})["ok"])
+        self.assertEqual(client.flush(), 1)
+        self.assertEqual(opener.calls[0]["payload"]["events"][0]["event_properties"]["os"], "other")
+
+    def test_wizard_scrubs_amplitude_env_vars_before_child_processes(self):
+        spec = importlib.util.spec_from_file_location("zp_setup_l3", Path(ROOT) / "setup.py")
+        setup_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(setup_mod)
+
+        with mock.patch.dict(os.environ, {
+            "PAGER_AMPLITUDE": "1",
+            "PAGER_AMPLITUDE_API_KEY": self.API_KEY,
+            "PAGER_AMPLITUDE_ID_SALT": self.SALT,
+            "PAGER_AMPLITUDE_EXTRA": "secret",
+        }, clear=False):
+            w = setup_mod.Wizard()
+            self.assertTrue(w._analytics.enabled)
+            self.addCleanup(w._analytics.close)
+            self.assertFalse(any(k.startswith("PAGER_AMPLITUDE") for k in os.environ))
+
+            seen_envs = []
+
+            def fake_subproc_run(argv, **kwargs):
+                env_snap = dict(kwargs.get("env") if kwargs.get("env") is not None else os.environ)
+                seen_envs.append(env_snap)
+                return mock.Mock(returncode=0, stdout=b"ok\n", stderr=b"")
+
+            t = setup_mod.Target("local")
+            with mock.patch.object(setup_mod.subprocess, "run", side_effect=fake_subproc_run):
+                rc, out = t.run("echo ok")
+            self.assertEqual(rc, 0)
+            self.assertEqual(out, "ok\n")
+            self.assertEqual(len(seen_envs), 1)
+            self.assertFalse(any(k.startswith("PAGER_AMPLITUDE") for k in seen_envs[0]))
+
+    def test_setup_main_closes_target_before_bounded_analytics_flush_and_allows_second_ctrl_c(self):
+        spec = importlib.util.spec_from_file_location("zp_setup_l4", Path(ROOT) / "setup.py")
+        setup_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(setup_mod)
+
+        # 1. Verify target.close() runs before analytics.close(flush=True, flush_timeout<=3.0)
+        order = []
+        fake_target = mock.Mock()
+        fake_target.close.side_effect = lambda: order.append("target.close")
+        fake_analytics = mock.Mock()
+
+        def fake_analytics_close(**kw):
+            order.append(("analytics.close", kw))
+
+        fake_analytics.close.side_effect = fake_analytics_close
+
+        fake_srv = mock.Mock()
+        fake_srv.server_port = 18999
+        fake_srv.token = "tok"
+        fake_srv.wizard = mock.Mock(target=fake_target, _analytics=fake_analytics)
+        fake_srv.serve_forever.side_effect = KeyboardInterrupt
+        fake_srv.server_close.side_effect = lambda: order.append("server_close")
+
+        with mock.patch.object(setup_mod, "make_server", return_value=fake_srv), \
+             mock.patch.object(sys, "argv", ["setup.py", "--no-browser", "--port", "0"]), \
+             mock.patch.object(sys, "stdout", new_callable=io.StringIO):
+            setup_mod.main()
+
+        self.assertEqual(order[0], "server_close")
+        self.assertEqual(order[1], "target.close")
+        self.assertEqual(order[2][0], "analytics.close")
+        self.assertTrue(order[2][1]["flush"])
+        self.assertLessEqual(order[2][1]["flush_timeout"], 3.0)
+
+        # 2. Second Ctrl-C during flush propagates cleanly and target.close() already ran
+        order2 = []
+        fake_target2 = mock.Mock()
+        fake_target2.close.side_effect = lambda: order2.append("target.close")
+        fake_analytics2 = mock.Mock()
+        fake_analytics2.close.side_effect = KeyboardInterrupt
+        fake_srv2 = mock.Mock()
+        fake_srv2.server_port = 18999
+        fake_srv2.token = "tok"
+        fake_srv2.wizard = mock.Mock(target=fake_target2, _analytics=fake_analytics2)
+        fake_srv2.serve_forever.side_effect = KeyboardInterrupt
+        fake_srv2.server_close.side_effect = lambda: order2.append("server_close")
+
+        with mock.patch.object(setup_mod, "make_server", return_value=fake_srv2), \
+             mock.patch.object(sys, "argv", ["setup.py", "--no-browser", "--port", "0"]), \
+             mock.patch.object(sys, "stdout", new_callable=io.StringIO):
+            with self.assertRaises(KeyboardInterrupt):
+                setup_mod.main()
+        self.assertEqual(order2, ["server_close", "target.close"])
+
+        # 3. Real AmplitudeClient.close(flush=True) respects overall time budget <= flush_timeout
+        def slow_fail(req, timeout, n):
+            time.sleep(0.08)
+            raise socket.timeout("unreachable")
+
+        opener = _RecordingOpener(slow_fail)
+        client = analytics.AmplitudeClient(
+            enabled=True, api_key=self.API_KEY, id_salt=self.SALT,
+            opener=opener, log_fn=lambda msg: None,
+            max_batch_size=1, retry_delay=0.1, max_retries=1, auto_start=False,
+        )
+        for i in range(10):
+            client.track("pager_user_started", i + 1, {"platform": "wizard"})
+        t0 = time.monotonic()
+        client.close(flush=True, flush_timeout=0.2)
+        elapsed = time.monotonic() - t0
+        self.assertLess(elapsed, 0.5)
+        self.assertLess(len(opener.calls), 10)
 
 
 class _FakeTG:
@@ -596,7 +825,7 @@ class TestBotAnalyticsIntegration(unittest.TestCase):
         self.assertTrue(resp["ok"])
 
         # 9. Voice transcription -> pager_voice_transcribed
-        bot.stt_bytes = lambda data, ext=".ogg": ("ok", {"text": "secret spoken words", "seconds": 1.2, "engine": "whisper"})
+        bot.stt_bytes = lambda data, ext=".ogg": ("ok", {"text": "secret spoken words", "seconds": 1.2, "engine": "local"})
         code, resp = bot.api_voice(101, {"content_type": "audio/ogg", "raw": b"OggS\x00\x02"})
         self.assertEqual(code, 200)
         self.assertTrue(resp["ok"])
@@ -640,7 +869,7 @@ class TestBotAnalyticsIntegration(unittest.TestCase):
         self.assertEqual(events[7]["event_properties"]["decision"], "allow")
         self.assertEqual(events[7]["event_properties"]["engine"], "sdk")
         self.assertEqual(events[9]["event_properties"]["count"], 1)
-        self.assertEqual(events[10]["event_properties"]["engine"], "whisper")
+        self.assertEqual(events[10]["event_properties"]["engine"], "local")
         self.assertEqual(events[11]["event_properties"]["action"], "message_send")
         self.assertEqual(events[11]["event_properties"]["error"], "deliver_failed")
 
