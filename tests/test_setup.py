@@ -176,7 +176,7 @@ class SetupTests(unittest.TestCase):
         self.repo = self.base / "checkout"
         self.repo.mkdir()
         shutil.copytree(ROOT / "deploy", self.repo / "deploy")
-        for name in ("zidos_pager.py", "sdk_runner.py", "stt_runner.py", "env.example"):
+        for name in ("zidos_pager.py", "analytics.py", "sdk_runner.py", "stt_runner.py", "env.example"):
             shutil.copy2(ROOT / name, self.repo / name)
         self.script = self.repo / "deploy" / "setup.sh"
         self.bin = self.base / "bin"

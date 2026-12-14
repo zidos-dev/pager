@@ -657,7 +657,7 @@ def load_sdk():
 
 def scrub_env():
     for k in list(os.environ):
-        if k.startswith(("ANTHROPIC_", "TG_", "ZIDOS_PAGER_", "CC_TGBOT_")):  # CC_TGBOT_ is the legacy prefix
+        if k.startswith(("ANTHROPIC_", "TG_", "ZIDOS_PAGER_", "PAGER_AMPLITUDE", "CC_TGBOT_")):  # CC_TGBOT_ is the legacy prefix
             del os.environ[k]
 
 
