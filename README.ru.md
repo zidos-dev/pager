@@ -238,6 +238,28 @@ Windows: SmartScreen может предупредить о неизвестно
 аккаунт Telegram. Не публикуйте адрес мини-аппа; по возможности добавьте правила Cloudflare Access/WAF для `/api/*`.
 `CC_WEBAPP_DEV=1` отключает аутентификацию для локальных запросов — никогда не включайте на общей машине.
 
+## Телеметрия
+
+Pager не отправляет телеметрию, пока вы её не включите. Включённый Pager шлёт небольшой набор серверных событий в EU-эндпоинт Amplitude (`api.eu.amplitude.com`). Браузер и Mini App ничего не отправляют.
+
+Чтобы включить, добавьте три строки в env-файл Pager и перезапустите его:
+
+```
+PAGER_AMPLITUDE=1
+PAGER_AMPLITUDE_API_KEY=<API-ключ вашего проекта Amplitude>
+PAGER_AMPLITUDE_ID_SALT=<длинная случайная строка>
+```
+
+Ключ и соль держите только в этом env-файле. Если задать их в юните systemd или в shell, их смогут прочитать дочерние процессы, например сессии агентов. Pager убирает `PAGER_AMPLITUDE*` из окружения, которое передаёт сессиям и командам мастера установки.
+
+Чтобы выключить, удалите `PAGER_AMPLITUDE` или поставьте `0` и перезапустите. Без ключа или соли телеметрия тоже выключена.
+
+События: `pager_wizard_completed`, `pager_wizard_failed`, `pager_install_started`, `pager_install_completed`, `pager_install_failed`, `pager_user_started`, `pager_user_returned`, `pager_user_activated`, `pager_session_started`, `pager_message_sent`, `pager_permission_decided`, `pager_file_uploaded`, `pager_voice_transcribed`, `pager_action_failed`.
+
+Свойства: `platform`, `role`, `engine`, `decision`, `step`, `mode`, `os`, `provider`, `update`, `action`, `error`, `count`, `is_first`, `locale`. Остальные свойства Pager отбрасывает. Каждое значение перед отправкой сверяется с фиксированным списком или шаблоном, а неподходящее заменяется на `other`. Так бывает, например, если в мастере указан провайдер не из списка или строка ошибки похожа на путь. В `error` остаются только короткие коды ошибок, в `count` только неотрицательные целые числа, в `locale` только коды вида `ru` или `ru-RU`.
+
+Идентификатор пользователя — HMAC-SHA256 от Telegram id с вашей солью, так что настоящий id Amplitude не видит. Тексты сообщений, имена файлов, пути, токены и промпты не отправляются никогда. Полный список значений — в [tracking plan](docs/analytics/tracking-plan.md).
+
 ## Ограничения
 
 - Используются **внутренние недокументированные файлы** Claude Code (`~/.claude/jobs/<id>/state.json`, транскрипты в
