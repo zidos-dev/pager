@@ -136,13 +136,13 @@ html[data-view="session"] .fab,html[data-view="sub"] .fab{display:none}
 @keyframes msgIn{from{opacity:0;transform:translate3d(0,10px,0)}to{opacity:1;transform:none}}
 .toast{transition:opacity .18s ease,transform .22s cubic-bezier(.2,.9,.25,1),visibility 0s}
 .toast.off{opacity:0;transform:translateY(8px);visibility:hidden;pointer-events:none;transition:opacity .18s ease,transform .22s cubic-bezier(.2,.9,.25,1),visibility 0s linear .22s}  /* живой регион всегда в DOM: скрыт visibility после затухания, не hidden */
-.btn,.chip,.opt,.subi,.iconbtn,.slash,.clip,.send,.back,.subbtn,.fab,.card{transition:transform .12s ease-out,opacity .12s,box-shadow .12s ease-out,scale var(--m-press-t,213ms) var(--m-press,ease-out)}
+.btn,.chip,.opt,.subi,.iconbtn,.slash,.clip,.send,.back,.subbtn,.fab,.card{transition:transform .12s ease-out,opacity .12s ease-out,background-color .12s ease-out,box-shadow .12s ease-out,scale var(--m-press-t,213ms) var(--m-press,ease-out)}
 /* нажатие: тон (ниже); сжатие на :active убрано правилом кита press-scale (block), пружина --m-press держит возврат scale после всплеска springPop */
-@media (prefers-reduced-motion:reduce){.btn,.chip,.opt,.subi,.iconbtn,.slash,.clip,.send,.back,.subbtn,.fab,.card{transition:opacity .12s,box-shadow .12s}}
+@media (prefers-reduced-motion:reduce){.btn,.chip,.opt,.subi,.iconbtn,.slash,.clip,.send,.back,.subbtn,.fab,.card{transition:opacity .12s ease-out,background-color .12s ease-out,box-shadow .12s ease-out}}
 /* нажатие — заливкой тоном, без масштаба (принято по замеру) */
-.btn:active,.chip:active,.opt:active,.subi:active,.iconbtn:active,.slash:active,.clip:active,.send:active,.subbtn:active,.back:active{box-shadow:inset 0 0 0 999px var(--press)}
+.btn:active,.chip:active,.opt:active,.subi:active,.slash:active,.clip:active,.send:active,.subbtn:active,.back:active{box-shadow:inset 0 0 0 999px var(--press)}
 /* залитые кнопки: тон нажатия цветом их же текста — --press (ink) на заливке ink/lime не виден */
-.iconbtn.plus:active,.btn.pri:active,.send:active{box-shadow:inset 0 0 0 999px color-mix(in srgb,var(--action-ink) 22%,transparent)}
+.btn.pri:active,.send:active{box-shadow:inset 0 0 0 999px color-mix(in srgb,var(--action-ink) 22%,transparent)}
 .fab:active{box-shadow:inset 0 0 0 999px color-mix(in srgb,var(--action-ink) 22%,transparent),var(--fab-shadow)}
 #session-screen .send:active{box-shadow:inset 0 0 0 999px color-mix(in srgb,var(--lab-lime-ink) 22%,transparent)}
 .card:active{background:color-mix(in srgb,var(--panel) 74%,var(--ink))}  /* press tone ΔL* ≥15 in both themes (owner 27.10: 8–10 % is too little) */
@@ -284,9 +284,14 @@ html.list-scrolled .lbar{opacity:1}html.list-scrolled .top h1{opacity:0}html.loc
 /* карточки */
 .pbar{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0 12px}
 .pbar[hidden]{display:none}
-.pchip{position:relative;flex:none;min-height:34px;padding:0 12px;border-radius:999px;background:var(--panel);color:var(--ink);font-size:13px;font-weight:600;box-shadow:var(--shadow);transition:background-color .15s,color .15s}
-.pchip::after{content:"";position:absolute;inset:-5px 0}
+.pchip{position:relative;flex:none;min-height:44px;min-width:44px;padding:0 14px;border-radius:999px;background:var(--panel);color:var(--ink);font-size:13px;font-weight:600;box-shadow:var(--shadow);transition:background-color .15s var(--m-fade,ease-out),color .15s var(--m-fade,ease-out)}
 .pchip[aria-pressed="true"]{background:var(--action);color:var(--action-ink);font-weight:600}
+@media (hover:hover){
+  .pchip:not([aria-pressed="true"]):hover{background:color-mix(in srgb,var(--panel) 90%,var(--ink))}
+  .pchip[aria-pressed="true"]:hover{background:color-mix(in srgb,var(--action) 86%,var(--action-ink))}
+}
+.pchip:not([aria-pressed="true"]):active{background:color-mix(in srgb,var(--panel) 74%,var(--ink))}
+.pchip[aria-pressed="true"]:active{background:color-mix(in srgb,var(--action) 74%,var(--action-ink))}
 .pbar:not([hidden]) ~ .list{padding-top:4px}
 .list{display:grid;gap:8px;padding:24px 0 calc(104px + env(safe-area-inset-bottom,0px));position:relative}  /* 24 from the quota tiles to the first label or card, on every tab */
 /* полка «ждут вас»: карточки вбок над списком; карточка — настоящая .card[data-id], раскрытие растёт из неё */
@@ -391,9 +396,8 @@ html[data-lab-theme="dark"] .pbadge.p-codex{background:rgba(245,165,60,.15);colo
 .me .pv{margin-left:auto}
 .pvwrap{align-self:flex-end;max-width:86%}
 .pv{cursor:zoom-in}
-.lb{position:fixed;left:0;right:0;top:0;height:var(--tg-viewport-height,100vh);z-index:40;background:var(--veil-solid);display:flex;align-items:center;justify-content:center;touch-action:pinch-zoom;overflow:auto}
-.lb img{width:auto;height:auto;max-width:100%;max-height:calc(var(--tg-viewport-height,100vh) - 120px);object-fit:contain;touch-action:pinch-zoom}
-@supports (height:100dvh){.lb{height:var(--tg-viewport-height,100dvh)}.lb img{max-height:calc(var(--tg-viewport-height,100dvh) - 120px)}}  /* откат: без dvh остаётся 100vh */
+.lb{position:fixed;left:0;right:0;top:0;height:var(--tg-viewport-height,100dvh);z-index:40;background:var(--veil-solid);display:flex;align-items:center;justify-content:center;touch-action:pinch-zoom;overflow:auto}
+.lb img{width:auto;height:auto;max-width:100%;max-height:calc(var(--tg-viewport-height,100dvh) - 120px);object-fit:contain;touch-action:pinch-zoom}
 .lb .lbx{position:fixed;top:calc(env(safe-area-inset-top,0px) + 10px);right:12px;width:40px;height:40px;border-radius:50%;background:var(--on-veil);color:#fff;font-size:20px;display:grid;place-items:center}
 .lb .lbd{position:fixed;bottom:calc(env(safe-area-inset-bottom,0px) + 16px);left:50%;transform:translateX(-50%);background:var(--on-veil);color:#fff;border-radius:12px;padding:10px 16px;font-weight:500}
 .files{display:flex;flex-direction:column;gap:6px;margin-top:8px}
@@ -672,6 +676,12 @@ html[data-lab-theme="dark"] {--glass-ink:var(--ink)}
 .topbar .tbtns {gap:4px;flex:none}
 .topbar .iconbtn {background:var(--soft)}
 .topbar .iconbtn.plus {background:var(--action)}
+@media (hover:hover) {
+  .iconbtn:hover,.topbar .iconbtn:hover {background:color-mix(in srgb,var(--soft) 88%,var(--ink))}
+  .iconbtn.plus:hover,.topbar .iconbtn.plus:hover {background:color-mix(in srgb,var(--action) 86%,var(--action-ink))}
+}
+.iconbtn:active,.topbar .iconbtn:active {background:color-mix(in srgb,var(--soft) 68%,var(--ink))}
+.iconbtn.plus:active,.topbar .iconbtn.plus:active {background:color-mix(in srgb,var(--action) 68%,var(--action-ink))}
 .lsec {margin-top:24px;margin-bottom:8px}
 .lsec.pri {font-size:20px;letter-spacing:-.02em}
 .lsec.sub {font-size:13px}
@@ -3553,7 +3563,13 @@ document.addEventListener("click", e => {
   const a = e.target.closest && e.target.closest(".msg a[href]"); if (!a || !tg || !/^https?:/i.test(a.href)) return;
   e.preventDefault(); try{ tg.openLink(a.href); }catch(x){ window.open(a.href, "_blank", "noopener"); }
 });
-document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("lb").hidden){ closeLightbox(); return; } if (e.key === "Escape" && !$("shade").hidden){ closeSheets(); return; } if (e.key === "Escape" && view !== "list"){ show("list"); loadList(); return; } if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey){ if (view === "session"){ e.preventDefault(); sendText(); } else if (view === "new"){ e.preventDefault(); launch(); } } });
+document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("lb").hidden){ closeLightbox(); return; } if (e.key === "Escape" && !$("shade").hidden){ closeSheets(); return; } if (e.key === "Escape" && view !== "list"){ const wasNew = view === "new"; show("list"); loadList(); if (wasNew && (!document.activeElement || document.activeElement === document.body || $("new-screen").contains(document.activeElement))) $("new-btn").focus({preventScroll: true}); return; } if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey){ if (view === "session"){ e.preventDefault(); sendText(); } else if (view === "new"){ e.preventDefault(); launch(); } } });
+document.addEventListener("click", e => {
+  if (view !== "new" || !panel("new")) return;
+  if (!$("lb").hidden || !$("shade").hidden || document.querySelector(".mn-root:not([hidden]), .pg-guide-layer:not([hidden])")) return;
+  if (e.target.closest("#new-screen, #fab, #fab-hint, #new-btn, #lb-new, .toast, a, button, input, textarea, select, [role=button], [role=tab], [role=radio], [role=option], #lab-q")) return;
+  pop();
+});
 
 /* высота экрана = видимая область: на iPhone открытая клавиатура не уменьшает окно, только видимую часть */
 const vv = window.visualViewport;

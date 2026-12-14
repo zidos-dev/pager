@@ -51,6 +51,12 @@ textarea.field{min-height:96px;resize:vertical}
 .seg{display:inline-grid;grid-auto-flow:column;gap:4px;background:var(--soft);border-radius:999px;padding:4px;justify-self:start}
 .seg button{min-height:44px;padding:0 16px;border:0;border-radius:999px;background:transparent;color:var(--muted);font:500 15px var(--font);cursor:pointer;transition:background var(--fast) var(--ease),color var(--fast) var(--ease)}
 .seg button[aria-pressed="true"]{background:var(--surface);color:var(--ink)}
+@media (hover:hover){
+  .seg button[aria-pressed="false"]:hover{background:color-mix(in srgb,var(--soft) 84%,var(--ink));color:var(--ink)}
+  .seg button[aria-pressed="true"]:hover{background:color-mix(in srgb,var(--surface) 92%,var(--ink))}
+}
+.seg button[aria-pressed="false"]:active{background:color-mix(in srgb,var(--soft) 68%,var(--ink));color:var(--ink)}
+.seg button[aria-pressed="true"]:active{background:color-mix(in srgb,var(--surface) 78%,var(--ink))}
 .chips{display:flex;flex-wrap:wrap;gap:8px}
 .chip{min-height:44px;padding:0 16px;border:0;border-radius:999px;background:var(--soft);color:var(--ink);font:500 15px var(--font);cursor:pointer;transition:background var(--fast) var(--ease)}
 .chip[aria-pressed="true"]{background:var(--ink);color:var(--surface)}
