@@ -24,18 +24,23 @@
   --m-exit:cubic-bezier(.4,0,.2,1);
   --m-fade:cubic-bezier(.25,.1,.25,1);
   --m-stagger:24ms;
-  --lab-lime:#d2fb4a;
-  --lab-lime-ink:#193006;
-  --glass-blur:blur(20px) saturate(180%);
-  --glass-bg:rgba(255,255,255,.62);
+  --lab-lime:#C6F135;
+  --lab-lime-ink:#142604;
+  --glass-blur:blur(20px) saturate(140%);
+  --glass-bg:rgba(255,255,255,.72);
   --sheet-bg:var(--panel,#fff);  /* W1: модальный лист непрозрачный — при любой альфе переписка проступала сквозь него (Chromium и WebKit, с blur и без) */
-  --glass-edge:inset 0 0 0 1px rgba(255,255,255,.35);
+  --glass-edge:inset 0 1px 0 rgba(255,255,255,.85),inset 0 0 0 1px rgba(17,19,21,.08);
   --glass-shadow:0 8px 32px rgba(20,22,30,.10),0 1px 3px rgba(20,22,30,.06);
-  --glass-ink:#111214;
+  --glass-ink:#111315;
 }
 /* Тема слоёв: layers.js ставит html[data-lab-theme] по факту (Telegram colorScheme или prefers-color-scheme).
    Переменные самого продукта (--canvas, --panel, --ink …) не трогаем — тема продукта остаётся как есть. */
-html[data-lab-theme="dark"]{--glass-bg:rgba(44,44,48,.58);--glass-edge:inset 0 0 0 1px rgba(255,255,255,.08);--glass-shadow:0 8px 32px rgba(0,0,0,.5),0 1px 3px rgba(0,0,0,.4);--glass-ink:#f2f2f5}
+html[data-lab-theme="dark"]{--glass-bg:rgba(20,23,29,.64);--glass-edge:inset 0 1px 0 rgba(255,255,255,.14),inset 0 0 0 1px rgba(255,255,255,.08);--glass-shadow:0 8px 32px rgba(0,0,0,.5),0 1px 3px rgba(0,0,0,.4);--glass-ink:#F3F5F7}
+@media (prefers-reduced-transparency:reduce){
+  :root{--glass-bg:rgba(255,255,255,.96);--glass-blur:none}
+  html[data-lab-theme="dark"]{--glass-bg:rgba(18,21,26,.96);--glass-blur:none}
+  html #lab-fcap{-webkit-backdrop-filter:none;backdrop-filter:none}
+}
 @media (prefers-reduced-motion:reduce){
   :root{--m-press-t:120ms;--m-state-t:120ms;--m-sheet-t:120ms;--m-expand-t:120ms;--m-travel-t:120ms;--m-reveal-t:120ms;--m-numbers-t:120ms;--m-sheet-out-t:120ms;--m-expand-out-t:120ms;--m-travel-out-t:120ms;--m-exit-t:120ms;--m-stagger:0ms;
     --m-press:linear;--m-state:linear;--m-sheet:linear;--m-expand:linear;--m-travel:linear;--m-reveal:linear;--m-numbers:linear}
@@ -111,7 +116,7 @@ html #lab-fcap.lf-empty{opacity:0;pointer-events:none}
 
 @media (prefers-reduced-motion:reduce){
   html #lab-fcap,html #lab-fcap.lf-away{transform:none}
-  #lab-fcap .lf-ind,#lab-fcap .lf-item>span.l{transition:opacity 120ms linear}
+  #lab-fcap .lf-ind,#lab-fcap .lf-item>span.l{transition:opacity 120ms var(--m-fade)}
 }
 
 /* lab-open.css — Открытие сессии: Б — раскрытие карточки на месте поверх размытого списка.

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Zidos Pager · Sessions</title>
+<title>Zidos Pager — Sessions</title>
 <link rel="manifest" href="/app/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/app/apple-touch-icon.png">
 <link rel="icon" type="image/png" sizes="32x32" href="/app/favicon-32.png">
@@ -12,8 +12,8 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Zidos Pager">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<meta name="theme-color" content="#F8F8F6" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#101115" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#F4F5F6" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#090B0E" media="(prefers-color-scheme: dark)">
 <link rel="preload" href="/app/onest-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/app/onest-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
@@ -28,20 +28,20 @@
    --danger   только «Остановить» и ошибки
    Состояние сессии передаёт значок и тег, а не цвет фона или полоска. Разделение — тон и отступ, без линий. */
 :root{
-  --canvas:var(--tg-theme-secondary-bg-color,#eceff5);
-  --panel:var(--tg-theme-section-bg-color,var(--tg-theme-bg-color,#ffffff));
-  --ink:var(--tg-theme-text-color,#0f1222);
-  --muted:color-mix(in srgb,var(--tg-theme-hint-color,#5e6478) 75%,var(--tg-theme-text-color,#5e6478));  /* hint Telegram (#8e8e93) на белом — 3.3:1; с четвертью текста — ≥4.5:1 */
+  --canvas:var(--tg-theme-secondary-bg-color,#F4F5F6);
+  --panel:var(--tg-theme-section-bg-color,var(--tg-theme-bg-color,#FFFFFF));
+  --ink:var(--tg-theme-text-color,#111315);
+  --muted:color-mix(in srgb,var(--tg-theme-hint-color,#4A5058) 75%,var(--tg-theme-text-color,#111315));  /* hint Telegram (#8e8e93) на белом — 3.3:1; с четвертью текста — ≥4.5:1 */
   --action:var(--tg-theme-button-color,#2f7de1);
   --action-ink:var(--tg-theme-button-text-color,#ffffff);
   --link:var(--tg-theme-link-color,#2f7de1);
-  --danger:var(--tg-theme-destructive-text-color,#d6453d);
+  --danger:var(--tg-theme-destructive-text-color,#B42318);
   --soft:color-mix(in srgb,var(--ink) 7%,var(--panel));
   --font:"Onest",-apple-system,BlinkMacSystemFont,"SF Pro Text",Roboto,"Segoe UI",system-ui,sans-serif;
   --r:16px;
   --gut:16px;  /* one screen edge for every block: titles, tiles, cards, feed, composer, sheet */
-  --perm-danger:#d70015;
-  --st-wait-ink:#c9852a;  /* подпись ожидания */
+  --perm-danger:#B42318;
+  --st-wait-ink:#9A5B00;  /* подпись ожидания */
   --fab-shadow:0 8px 24px rgba(0,0,0,.18);
   --veil:rgba(0,0,0,.38);--veil-solid:#000;--on-veil:rgba(255,255,255,.18);
   --press:color-mix(in srgb,var(--ink) 20%,transparent);  /* отклик нажатия: заливка тоном, как у .card */
@@ -51,14 +51,17 @@
   --glass-cap:color-mix(in srgb,var(--panel) 88%,transparent);
   --glass-fx:blur(20px) saturate(1.2);
   --grain-a:#2f7de1;  /* первое световое поле зерна: синий действия Telegram, в обеих темах */
-  --grain-b:#d2fb4a;  /* второе световое поле зерна пустой панели: лайм бренда */
+  --grain-b:#C6F135;  /* второе световое поле зерна пустой панели: лайм бренда Pager */
 }
 @media (prefers-color-scheme: dark){
-  :root:not(.in-tg){--canvas:#0d0f16;--panel:#1a1d27;--ink:#eef0f7;--muted:#a2a8ba;--shadow:none;--action:#d2fb4a;--action-ink:#111214;--link:#b9e83a;--danger:#ff6b61;--perm-danger:#ff6b61;color-scheme:dark}
+  :root:not(.in-tg){--canvas:#090B0E;--panel:#12151A;--ink:#F3F5F7;--muted:#A5ADB8;--shadow:none;--action:#C6F135;--action-ink:#142604;--link:#C6F135;--danger:#F87171;--perm-danger:#F87171;--st-wait-ink:#E8A855;color-scheme:dark}
 }
-:root:not(.in-tg){--action:#111214;--action-ink:#ffffff;--link:#2f6fd6}
-@media (prefers-color-scheme: dark){ :root:not(.in-tg){--action:#d2fb4a;--action-ink:#111214;--link:#c4ef55} }
-:root.in-tg{--action:#d2fb4a;--action-ink:#111214;--link:var(--ink)}  /* surfaces stay Telegram's; the Zidos brand is the lime action and Onest */
+:root:not(.in-tg){--action:#111315;--action-ink:#FFFFFF;--link:#2f6fd6}
+@media (prefers-color-scheme: dark){ :root:not(.in-tg){--action:#C6F135;--action-ink:#142604;--link:#C6F135} }
+:root.in-tg{--action:#C6F135;--action-ink:#142604;--link:var(--ink)}  /* surfaces stay Telegram's; the Zidos Pager brand is the lime action and Onest */
+@media (prefers-reduced-transparency: reduce){
+  :root{--glass-bar:var(--canvas);--glass-bar-dense:var(--canvas);--glass-cap:var(--panel);--glass-fx:none}
+}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 .sa-top{padding-top:env(safe-area-inset-top,0px)}
 .back{display:inline-flex;align-items:center;gap:2px;color:var(--ink);border-radius:22px;font-size:17px;letter-spacing:-.2px;min-height:44px;padding:0 6px 0 2px;flex:none}
@@ -101,7 +104,7 @@
 .task h4{font-size:15px;margin:8px 0 2px}.task code{font-family:ui-monospace,Menlo,monospace;font-size:12.5px;background:var(--soft);border-radius:5px;padding:0 4px}
 .tmore{align-self:flex-start;color:var(--link);font-size:14px;font-weight:500;padding:6px 2px;min-height:36px}
 .squota b{font-weight:600;color:var(--ink)}.squota b.hot{color:var(--danger)}
-html,body{margin:0;background:var(--canvas);color:var(--ink);font:16px/1.35 var(--font);-webkit-font-smoothing:antialiased;text-rendering:geometricPrecision}
+html,body{margin:0;overflow-x:clip;background:var(--canvas);color:var(--ink);font:16px/1.35 var(--font);-webkit-font-smoothing:antialiased;text-rendering:geometricPrecision}
 body{padding-bottom:0}
 button,input,textarea,select{text-rendering:inherit}
 #list-screen,#new-screen{padding-bottom:calc(env(safe-area-inset-bottom,0px) + 16px)}
@@ -109,7 +112,8 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 button:focus-visible{outline:2px solid var(--link);outline-offset:2px}
 .sr-only{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 .sheet:focus{outline:none}  /* фокус на листе программный: кольца нет, клавиши идут дальше по кнопкам */
-textarea:focus,input:focus,textarea:focus-visible,input:focus-visible{outline:none}
+textarea:focus:not(:focus-visible),input:focus:not(:focus-visible){outline:none}
+textarea:focus-visible,input:focus-visible{outline:2px solid var(--link);outline-offset:2px}
 [hidden]{display:none!important}
 .screen{max-width:720px;margin:0 auto;padding:0 var(--gut)}
 #session-screen:not([hidden]){position:fixed;left:0;right:0;top:var(--vvtop,0px);height:var(--vvh,100dvh);display:flex;flex-direction:column;background:var(--canvas);z-index:10;will-change:transform}

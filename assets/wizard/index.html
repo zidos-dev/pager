@@ -10,19 +10,20 @@
 <link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
 :root{
-  --canvas:#f2f3f7; --surface:#ffffff; --soft:#e9ebf1; --ink:#11131c; --muted:#5b6070;
-  --accent:#d2fb4a; --accent-ink:#11131c; --ok:#1d7a46; --bad:#c42b2b; --focus:#3b5bdb;
+  --canvas:#F4F5F6; --surface:#FFFFFF; --soft:#ECEEF0; --ink:#111315; --muted:#4A5058;
+  --accent:#C6F135; --accent-ink:#142604; --ok:#1B6E43; --bad:#B42318; --focus:#2F5FD0;
   --r:20px; --r-in:12px; --gap:16px; --fast:180ms; --ease:cubic-bezier(.32,.72,0,1);
   --font:"Onest",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
   --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
 }
 @media (prefers-color-scheme:dark){:root{
-  --canvas:#0d0f15; --surface:#181b24; --soft:#232733; --ink:#eef0f6; --muted:#a3a9b8;
-  --ok:#5fd394; --bad:#ff7b72; --focus:#8aa2ff;
+  --canvas:#090B0E; --surface:#12151A; --soft:#181C22; --ink:#F3F5F7; --muted:#A5ADB8;
+  --ok:#4ADE80; --bad:#F87171; --focus:#C6F135;
 }}
 *{box-sizing:border-box}
-html,body{margin:0}
+html,body{margin:0;overflow-x:clip}
 body{background:var(--canvas);color:var(--ink);font:400 16px/1.5 var(--font);-webkit-font-smoothing:antialiased}
+button:focus-visible,.field:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 main{max-width:620px;margin:0 auto;padding:40px 16px 80px}
 h1{font-size:34px;line-height:1.1;font-weight:500;letter-spacing:-.04em;margin:0 0 8px}
 .lead{color:var(--muted);margin:0 0 28px;max-width:52ch}
@@ -77,7 +78,8 @@ textarea.field{min-height:96px;resize:vertical}
 .checks .y{color:var(--ok)} .checks .n{color:var(--bad)}
 .cmd{min-width:0;display:flex;gap:8px;align-items:center;background:var(--soft);border-radius:var(--r-in);padding:6px 6px 6px 14px}
 .cmd code{flex:1;min-width:0;font:14px var(--mono);overflow-x:auto;white-space:nowrap}
-.copy{min-height:40px;min-width:44px;padding:0 12px;border:0;border-radius:10px;background:var(--surface);color:var(--ink);font:500 14px var(--font);cursor:pointer}
+@media (prefers-reduced-motion:reduce){.msg:not([hidden]),.checks:not([hidden]),.cmd:not([hidden]){animation:none}}
+.copy{min-height:44px;min-width:44px;padding:0 12px;border:0;border-radius:10px;background:var(--surface);color:var(--ink);font:500 14px var(--font);cursor:pointer}
 .wait{display:flex;gap:10px;align-items:center;color:var(--muted);font-size:15px}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--muted)}
 .groups{display:grid;gap:8px}
