@@ -69,7 +69,8 @@ class Snapshot(Env):
 
     def test_same_inode_write_after_scan_group(self):
         p = os.path.join(self.clone, "docs", "a.txt")
-        open(p, "w").write("guide " * 200)
+        with open(p, "w", encoding="utf-8") as f:
+            f.write("guide " * 200)
         self.assertEqual(self.group("[[файл: docs/a.txt]]")[1], [p])
         real = cc._scan_content
 
@@ -100,10 +101,12 @@ class Directory(Env):
 
     def test_intermediate_dir_swapped_for_symlink_group(self):
         p = os.path.join(self.clone, "docs", "a.txt")
-        open(p, "w").write("guide\n")
+        with open(p, "w", encoding="utf-8") as f:
+            f.write("guide\n")
         vault = os.path.join(self.tmp.name, "vault")
         os.makedirs(vault)
-        open(os.path.join(vault, "a.txt"), "wb").write(MARK)
+        with open(os.path.join(vault, "a.txt"), "wb") as f:
+            f.write(MARK)
         self.assertEqual(self.group("[[файл: docs/a.txt]]")[1], [p])
         os.rename(os.path.join(self.clone, "docs"), os.path.join(self.clone, "docs_old"))
         os.symlink(vault, os.path.join(self.clone, "docs"))
@@ -113,7 +116,8 @@ class Directory(Env):
 class GroupLimits(Env):
     def test_hardlink_refused(self):
         p = os.path.join(self.clone, "docs", "a.txt")
-        open(p, "w").write("guide\n")
+        with open(p, "w", encoding="utf-8") as f:
+            f.write("guide\n")
         os.link(p, os.path.join(self.clone, "docs", "b.txt"))
         self.assertEqual(self.group("[[файл: docs/a.txt]]")[1], [])
         self.assertIsNone(self.group_sent(p))

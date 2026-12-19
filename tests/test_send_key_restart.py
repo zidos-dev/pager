@@ -30,7 +30,8 @@ class SendKeyRestartTests(unittest.TestCase):
 
     def test_frontend_sends_only_from_the_retry_action(self):
         """The only /send call in the page is sendText(); a silent re-send would need another call site."""
-        html = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "webapp", "index.html"), encoding="utf-8").read()
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "webapp", "index.html"), encoding="utf-8") as f:
+            html = f.read()
         self.assertEqual(html.count("/send`"), 1)
         self.assertEqual(html.count("sendText(key)"), 1)  # only the toast action passes the retry key
 
