@@ -62,7 +62,7 @@ def write_fixture(path, data):
 # Record actual fetch completion, including WebKit's background fetches. Also
 # retain the real 120s callback: invoking it tests the interval without sleeping
 # two minutes or advancing unrelated polling/navigation timers.
-INIT = """(() => {
+INIT = r"""(() => {
   window.__hdrHeads=[]; window.__hdrIntervals=[];
   const fetch0=window.fetch.bind(window);
   window.fetch=async function(input, options) {
@@ -238,7 +238,7 @@ def header_menu(page, ctx, engine, lang, surface, theme):
     expect(page.locator("#session-screen")).to_be_hidden()
 
 
-MORPH_INIT = """(() => {
+MORPH_INIT = r"""(() => {
   const animate0=Element.prototype.animate;
   Element.prototype.animate=function(frames,options) {
     const a=animate0.call(this,frames,options);
