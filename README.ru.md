@@ -240,7 +240,7 @@ Windows: SmartScreen может предупредить о неизвестно
 
 ## Телеметрия
 
-Pager не отправляет телеметрию, пока вы её не включите. Включённый Pager шлёт небольшой набор серверных событий в EU-эндпоинт Amplitude (`api.eu.amplitude.com`). Браузер и Mini App ничего не отправляют.
+Pager не отправляет телеметрию, пока вы её не включите. Включённый Pager шлёт небольшой набор серверных событий в EU-эндпоинт Amplitude (`api.eu.amplitude.com`). Браузер и Mini App не загружают скриптов аналитики и сами ничего не отправляют.
 
 Чтобы включить, добавьте три строки в env-файл Pager и перезапустите его:
 
@@ -256,9 +256,13 @@ PAGER_AMPLITUDE_ID_SALT=<длинная случайная строка>
 
 События: `pager_wizard_completed`, `pager_wizard_failed`, `pager_install_started`, `pager_install_completed`, `pager_install_failed`, `pager_user_started`, `pager_user_returned`, `pager_user_activated`, `pager_session_started`, `pager_message_sent`, `pager_permission_decided`, `pager_file_uploaded`, `pager_voice_transcribed`, `pager_action_failed`.
 
-Свойства: `platform`, `role`, `engine`, `decision`, `step`, `mode`, `os`, `provider`, `update`, `action`, `error`, `count`, `is_first`, `locale`. Остальные свойства Pager отбрасывает. Каждое значение перед отправкой сверяется с фиксированным списком или шаблоном, а неподходящее заменяется на `other`. Так бывает, например, если в мастере указан провайдер не из списка или строка ошибки похожа на путь. В `error` остаются только короткие коды ошибок, в `count` только неотрицательные целые числа, в `locale` только коды вида `ru` или `ru-RU`.
+Свойства: `platform` (`web` или `server`), `source` (`app` или `bot`), `surface` (`telegram`, `pwa`, `miniapp`, `webapp`, `wizard`), `role`, `engine`, `decision`, `step`, `mode`, `os`, `provider`, `update`, `action`, `error`, `count`, `is_first`, `locale`. Остальные свойства Pager отбрасывает. Каждое значение перед отправкой сверяется с фиксированным списком или шаблоном, а неподходящее заменяется на `other`. Так бывает, например, если в мастере указан провайдер не из списка или строка ошибки похожа на путь. В `error` остаются только короткие коды ошибок, в `count` только неотрицательные целые числа, в `locale` только коды вида `ru` или `ru-RU`.
 
 Идентификатор пользователя — HMAC-SHA256 от Telegram id с вашей солью, так что настоящий id Amplitude не видит. Тексты сообщений, имена файлов, пути, токены и промпты не отправляются никогда. Полный список значений — в [tracking plan](docs/analytics/tracking-plan.md).
+
+IP-адрес и страна: если запрос дошёл до Pager через Cloudflare, веб-события от него (PWA, Mini App, webapp) несут IP посетителя и страну из заголовков Cloudflare `Cf-Connecting-Ip` и `Cf-Ipcountry`. По IP Amplitude определяет примерное местоположение. У событий Telegram-бота и мастера установки нет ни того, ни другого; нет их и у запроса, который шёл не через Cloudflare. `X-Forwarded-For` Pager не читает.
+
+Чтобы стереть события одного человека, запустите `zidos_pager.py amplitude-forget <Telegram id>`, задав `PAGER_AMPLITUDE_SECRET_KEY` только для этой команды. Она просит EU API удаления Amplitude удалить пользователя. Сначала уберите человека из `TG_ALLOWED_USERS` (или отзовите его устройство), иначе новые события создадут профиль заново.
 
 ## Ограничения
 

@@ -172,7 +172,7 @@ class TestAnalyticsModule(unittest.TestCase):
         self.assertTrue(ev["insert_id"])
 
         props = ev["event_properties"]
-        self.assertEqual(set(props.keys()), {"platform", "locale", "role", "engine"})
+        self.assertEqual(set(props.keys()), {"platform", "source", "surface", "locale", "role", "engine"})
         for forbidden in (
             "alice@example.com", "@alice_secret", "Alice Ivanov",
             "secret prompt content", "do not leak me", "/home/alice/.ssh/id_rsa",
@@ -199,7 +199,7 @@ class TestAnalyticsModule(unittest.TestCase):
         self.assertLess(time.monotonic() - t0, 0.5)
         self.assertEqual(client.flush(), 1)
         props = opener.calls[0]["payload"]["events"][0]["event_properties"]
-        self.assertEqual(props["platform"], "other")
+        self.assertEqual(props["platform"], "server")
         self.assertEqual(props["error"], "other")
         self.assertEqual(props["provider"], "other")
         self.assertEqual(props["os"], "other")
@@ -230,6 +230,8 @@ class TestAnalyticsModule(unittest.TestCase):
         # Paths, emails, arbitrary strings in enum/error props normalize to "other"
         sanitized = analytics.sanitize_properties({
             "platform": "unknown_ui",
+            "source": "carrier_pigeon",
+            "surface": "unknown_ui",
             "role": "superadmin",
             "engine": "arbitrary_engine",
             "decision": "sudo",
@@ -246,6 +248,8 @@ class TestAnalyticsModule(unittest.TestCase):
         })
         self.assertEqual(sanitized, {
             "platform": "other",
+            "source": "other",
+            "surface": "other",
             "role": "other",
             "engine": "other",
             "decision": "other",
@@ -260,7 +264,9 @@ class TestAnalyticsModule(unittest.TestCase):
 
         # Valid values pass strictly
         valid = analytics.sanitize_properties({
-            "platform": "telegram",
+            "platform": "server",
+            "source": "bot",
+            "surface": "telegram",
             "role": "console",
             "engine": "sdk",
             "decision": "everywhere",
@@ -276,7 +282,9 @@ class TestAnalyticsModule(unittest.TestCase):
             "locale": "en-US",
         })
         self.assertEqual(valid, {
-            "platform": "telegram",
+            "platform": "server",
+            "source": "bot",
+            "surface": "telegram",
             "role": "console",
             "engine": "sdk",
             "decision": "everywhere",
@@ -846,7 +854,15 @@ class TestBotAnalyticsIntegration(unittest.TestCase):
         self.assertEqual(call["url"], "https://api.eu.amplitude.com/2/httpapi")
 
         events = call["payload"]["events"]
-        types_and_platforms = [(e["event_type"], e["event_properties"]["platform"]) for e in events]
+        types_and_platforms = [(e["event_type"], e["event_properties"]["surface"]) for e in events]
+        for e in events:
+            ep = e["event_properties"]
+            self.assertIn(ep["platform"], {"web", "ios", "android", "server"})
+            self.assertIn(ep["source"], {"app", "landing", "email", "bot"})
+            self.assertEqual((ep["platform"], ep["source"]) == ("server", "bot"), ep["surface"] == "telegram")
+            self.assertNotIn("ip", e["event_properties"])
+            self.assertNotIn("ip", e)  # no request: telegram and in-process calls carry no IP
+            self.assertNotIn("country", e)
         self.assertEqual(types_and_platforms, [
             ("pager_user_started", "telegram"),
             ("pager_user_started", "pwa"),
@@ -916,6 +932,227 @@ class TestBotAnalyticsIntegration(unittest.TestCase):
         self.assertEqual(bot.analytics.flush(), 0)
         self.assertEqual(len(opener.calls), 2)  # 1 batch, 1 initial + 1 retry
 
+
+
+class _Hdrs(dict):
+    """Case-insensitive stand-in for http.client.HTTPMessage in context tests."""
+    def __init__(self, **kw):
+        super().__init__((k.replace("_", "-").lower(), v) for k, v in kw.items())
+
+    def get(self, k, d=None):
+        return super().get(k.lower(), d)
+
+    def get_all(self, k, d=None):
+        v = super().get(k.lower())
+        return d if v is None else ([v] if isinstance(v, str) else list(v))
+
+
+class TestOwnerStandards(unittest.TestCase):
+    """Owner standards 20.12: platform+source on every event, IP/country only via Cloudflare, EU deletion."""
+    API_KEY = "amp_std_fixture_key_not_real_0003"
+    SALT = "amp_std_fixture_salt_not_real_0003"
+    SECRET = "amp_std_fixture_secret_not_real_0003"
+
+    def _client(self, opener, **kw):
+        return analytics.AmplitudeClient(
+            enabled=True, api_key=self.API_KEY, id_salt=self.SALT, secret_key=self.SECRET,
+            opener=opener, auto_start=False, retry_delay=0.0, log_fn=lambda m: None, **kw)
+
+    # -- platform / source / surface
+    def test_surface_maps_to_platform_and_source_on_every_event(self):
+        opener = _RecordingOpener()
+        client = self._client(opener)
+        want = {"wizard": ("server", "app"), "telegram": ("server", "bot"), "pwa": ("web", "app"),
+                "miniapp": ("web", "app"), "webapp": ("web", "app")}
+        for surface in want:
+            client.track("pager_user_started", 1, {"platform": surface})
+        client.track("pager_user_started", 1, {})  # no platform at all
+        client.track("pager_user_started", 1, {"platform": "ios"})  # already a standard value
+        client.flush()
+        evs = [e["event_properties"] for e in opener.calls[0]["payload"]["events"]]
+        for surface, ep in zip(want, evs):
+            self.assertEqual((ep["platform"], ep["source"], ep["surface"]), want[surface] + (surface,))
+        self.assertEqual((evs[5]["platform"], evs[5]["source"]), ("server", "app"))
+        self.assertNotIn("surface", evs[5])
+        self.assertEqual((evs[6]["platform"], evs[6]["source"]), ("ios", "app"))
+
+    def test_ip_and_country_cannot_be_passed_as_properties(self):
+        self.assertEqual(analytics.sanitize_properties({"ip": "8.8.8.8", "country": "RS", "$ip": "8.8.8.8"}), {})
+
+    # -- request context trust rules
+    def test_request_context_trust_rules(self):
+        good = _Hdrs(cf_connecting_ip="8.8.8.8", cf_ipcountry="RS", cf_ray="abc-FRA")
+        self.assertEqual(analytics.request_context("127.0.0.1", good), {"ip": "8.8.8.8", "country": "RS"})
+        self.assertEqual(analytics.request_context("::1", _Hdrs(
+            cf_connecting_ip="2001:4860:4860::8888", cf_ipcountry="DE", cf_ray="x")),
+            {"ip": "2001:4860:4860::8888", "country": "DE"})
+        bad = [
+            ("203.0.113.9", good),                                                   # peer is not the tunnel: forgery
+            ("127.0.0.1", _Hdrs(x_forwarded_for="8.8.8.8", cf_ipcountry="RS")),      # XFF is never trusted
+            ("127.0.0.1", _Hdrs(cf_connecting_ip="8.8.8.8", cf_ipcountry="RS")),     # no Cf-Ray: not via Cloudflare
+            ("127.0.0.1", _Hdrs(cf_connecting_ip="8.8.8.8", cf_ray="x", cf_ipcountry="RS", x_forwarded_for="1.1.1.1")),
+            ("127.0.0.1", _Hdrs(cf_connecting_ip=["8.8.8.8", "1.1.1.1"], cf_ray="x", cf_ipcountry="RS")),  # duplicated
+        ]
+        for peer, h in bad[:3]:
+            self.assertIsNone(analytics.request_context(peer, h), (peer, dict(h)))
+        # XFF next to valid CF headers is ignored, not trusted: ip is still the CF one
+        self.assertEqual(analytics.request_context("127.0.0.1", bad[3][1]), {"ip": "8.8.8.8", "country": "RS"})
+        self.assertIsNone(analytics.request_context(*bad[4]))
+        # a private / loopback / garbage address is dropped but the country survives
+        for ip in ("10.0.0.5", "127.0.0.1", "192.168.1.1", "fe80::1", "not-an-ip", "8.8.8.8\nx", ""):
+            self.assertEqual(analytics.request_context("127.0.0.1", _Hdrs(
+                cf_connecting_ip=ip, cf_ipcountry="RS", cf_ray="x")), {"country": "RS"}, ip)
+        # country: two capital letters, not the unknown/Tor markers
+        for c in ("XX", "T1", "rs", "RSX", "R", "", "R1", "1R", "R\n"):
+            self.assertEqual(analytics.request_context("127.0.0.1", _Hdrs(
+                cf_connecting_ip="8.8.8.8", cf_ipcountry=c, cf_ray="x")), {"ip": "8.8.8.8"}, c)
+        self.assertIsNone(analytics.request_context("127.0.0.1", _Hdrs(cf_ray="x", cf_ipcountry="XX")))
+
+    def test_track_attaches_ip_and_country_top_level_only_when_bound(self):
+        opener = _RecordingOpener()
+        client = self._client(opener)
+        client.track("pager_user_started", 1, {"platform": "pwa"})  # nothing bound
+        tok = analytics.bind_request("127.0.0.1", _Hdrs(cf_connecting_ip="8.8.8.8", cf_ipcountry="RS", cf_ray="x"))
+        try:
+            client.track("pager_user_started", 1, {"platform": "pwa"})
+        finally:
+            analytics.unbind_request(tok)
+        client.track("pager_user_started", 1, {"platform": "pwa"})  # unbound again
+        client.flush()
+        a, b, c = opener.calls[0]["payload"]["events"]
+        for e in (a, c):
+            self.assertNotIn("ip", e)
+            self.assertNotIn("country", e)
+        self.assertEqual((b["ip"], b["country"]), ("8.8.8.8", "RS"))
+        self.assertNotIn("ip", b["event_properties"])
+        self.assertNotIn("country", b["event_properties"])
+
+    def test_context_is_captured_in_the_calling_thread_not_the_sender(self):
+        """Trail bug: the context was read in the pool thread and lost. Flush from another thread, after unbind."""
+        import threading
+        opener = _RecordingOpener()
+        client = self._client(opener)
+        tok = analytics.bind_request("127.0.0.1", _Hdrs(cf_connecting_ip="8.8.4.4", cf_ipcountry="DE", cf_ray="x"))
+        client.track("pager_user_started", 5, {"platform": "webapp"})
+        analytics.unbind_request(tok)
+        t = threading.Thread(target=client.flush)
+        t.start()
+        t.join(5)
+        ev = opener.calls[0]["payload"]["events"][0]
+        self.assertEqual((ev["ip"], ev["country"]), ("8.8.4.4", "DE"))
+
+    # -- real HTTP handler, real threads (the _make_bot fixture spawns synchronously: it cannot see this class of bug)
+    def test_real_http_login_carries_cloudflare_ip_country_and_ignores_forged_headers(self):
+        import http.client
+        opener = _RecordingOpener()
+        helper = TestBotAnalyticsIntegration()
+        helper.addCleanup = self.addCleanup
+        bot, workdir = helper._make_bot(env_extra={
+            "PAGER_AMPLITUDE": "1", "PAGER_AMPLITUDE_API_KEY": self.API_KEY,
+            "PAGER_AMPLITUDE_ID_SALT": self.SALT}, opener=opener)
+        static = os.path.join(workdir, "static")
+        os.makedirs(static)
+        srv = cc.WebServer(bot, "127.0.0.1", 0, static, io_timeout=5)
+        srv.start()
+        self.addCleanup(srv.stop)
+
+        def login(headers):
+            token = bot.new_login_token(101)
+            c = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=5)
+            try:
+                c.request("POST", "/api/login", body=json.dumps({"token": token}),
+                          headers=dict({"Content-Type": "application/json"}, **headers))
+                r = c.getresponse()
+                r.read()
+                return r.status
+            finally:
+                c.close()
+
+        self.assertEqual(login({"Cf-Connecting-Ip": "8.8.8.8", "Cf-Ipcountry": "RS", "Cf-Ray": "1-FRA",
+                                "X-Forwarded-For": "1.2.3.4"}), 200)
+        self.assertEqual(login({"X-Forwarded-For": "1.2.3.4", "Cf-Ipcountry": "XX"}), 200)  # not via CF
+        bot.analytics.flush()
+        evs = [e for call in opener.calls for e in call["payload"]["events"] if e["event_type"] == "pager_user_started"]
+        self.assertEqual(len(evs), 2, evs)
+        self.assertEqual((evs[0]["ip"], evs[0]["country"]), ("8.8.8.8", "RS"))
+        self.assertEqual((evs[0]["event_properties"]["platform"], evs[0]["event_properties"]["source"]), ("web", "app"))
+        self.assertNotIn("ip", evs[1])
+        self.assertNotIn("country", evs[1])
+        self.assertNotIn("1.2.3.4", json.dumps(opener.calls))
+
+    # -- deletion (User Privacy API, EU)
+    def test_delete_user_posts_hashed_id_to_eu_privacy_api_with_basic_auth(self):
+        import base64
+        opener = _RecordingOpener()
+        client = self._client(opener)
+        self.assertTrue(client.delete_user(987654321))
+        call = opener.calls[0]
+        self.assertEqual(call["url"], "https://analytics.eu.amplitude.com/api/2/deletions/users")
+        self.assertEqual(call["method"], "POST")
+        auth = {k.lower(): v for k, v in call["headers"].items()}["authorization"]
+        self.assertEqual(auth, "Basic " + base64.b64encode(("%s:%s" % (self.API_KEY, self.SECRET)).encode()).decode())
+        body = call["payload"]
+        self.assertEqual(body["user_ids"], [analytics.hash_user_id(self.SALT, 987654321)])
+        self.assertEqual(body["ignore_invalid_id"], "True")
+        self.assertNotIn("987654321", call["raw_body"])
+        self.assertNotIn(self.SECRET, call["raw_body"])
+
+    def test_delete_user_needs_secret_enabled_and_never_raises(self):
+        opener = _RecordingOpener()
+        no_secret = analytics.AmplitudeClient(enabled=True, api_key=self.API_KEY, id_salt=self.SALT,
+                                              opener=opener, auto_start=False)
+        self.assertFalse(no_secret.delete_user(1))
+        off = analytics.AmplitudeClient(enabled=False, api_key=self.API_KEY, id_salt=self.SALT,
+                                        secret_key=self.SECRET, opener=opener, auto_start=False)
+        self.assertFalse(off.delete_user(1))
+        self.assertFalse(self._client(opener).delete_user(None))
+        self.assertEqual(opener.calls, [])
+
+        def down(req, timeout, n):
+            raise urllib.error.HTTPError(req.full_url, 403, "no", {}, io.BytesIO(b"x"))
+        self.assertFalse(self._client(_RecordingOpener(down)).delete_user(1))
+
+        def boom(req, timeout, n):
+            raise socket.timeout("down")
+        self.assertFalse(self._client(_RecordingOpener(boom)).delete_user(1))
+
+    def test_validate_privacy_endpoint_is_exact(self):
+        ok = "https://analytics.eu.amplitude.com/api/2/deletions/users"
+        self.assertTrue(analytics.validate_endpoint(ok, kind="delete"))
+        self.assertFalse(analytics.validate_endpoint(ok))  # the ingest check does not accept it
+        for bad in ("https://amplitude.com/api/2/deletions/users", ok + "?x=1", ok.replace("https", "http"),
+                    "https://analytics.eu.amplitude.com.evil.io/api/2/deletions/users", ok + "/../x"):
+            self.assertFalse(analytics.validate_endpoint(bad, kind="delete"), bad)
+
+    def test_secret_key_comes_from_env_and_is_scrubbed_from_children(self):
+        env = {"PAGER_AMPLITUDE": "1", "PAGER_AMPLITUDE_API_KEY": self.API_KEY,
+               "PAGER_AMPLITUDE_ID_SALT": self.SALT, "PAGER_AMPLITUDE_SECRET_KEY": self.SECRET}
+        c = analytics.AmplitudeClient.from_environ(env, auto_start=False)
+        self.assertTrue(c.can_delete)
+        analytics.scrub_environ(env)
+        self.assertEqual(env, {})
+
+    def test_forget_cli_deletes_by_pseudonym_and_reports_exit_code(self):
+        opener = _RecordingOpener()
+        helper = TestBotAnalyticsIntegration()
+        helper.addCleanup = self.addCleanup
+        bot, _ = helper._make_bot(env_extra={
+            "PAGER_AMPLITUDE": "1", "PAGER_AMPLITUDE_API_KEY": self.API_KEY,
+            "PAGER_AMPLITUDE_ID_SALT": self.SALT, "PAGER_AMPLITUDE_SECRET_KEY": self.SECRET}, opener=opener)
+        cfg = bot.cfg
+        out = io.StringIO()
+        self.assertEqual(cc.amplitude_forget_main(cfg, ["101"], client=self._client(opener), out=out), 0)
+        self.assertEqual(opener.calls[0]["payload"]["user_ids"], [analytics.hash_user_id(self.SALT, 101)])
+        self.assertNotIn(self.SECRET, out.getvalue())
+        self.assertEqual(cc.amplitude_forget_main(cfg, [], client=self._client(opener), out=io.StringIO()), 2)
+        self.assertEqual(cc.amplitude_forget_main(cfg, ["abc"], client=self._client(opener), out=io.StringIO()), 2)
+        off = analytics.AmplitudeClient(enabled=False)
+        self.assertEqual(cc.amplitude_forget_main(cfg, ["101"], client=off, out=io.StringIO()), 1)
+
+        def down(req, timeout, n):
+            raise socket.timeout("down")
+        self.assertEqual(cc.amplitude_forget_main(cfg, ["101"], client=self._client(_RecordingOpener(down)),
+                                                  out=io.StringIO()), 1)
 
 if __name__ == "__main__":
     unittest.main()

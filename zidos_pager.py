@@ -911,6 +911,7 @@ class Config:
         self.amplitude_enabled = (get("PAGER_AMPLITUDE") or "").strip() == "1"
         self.amplitude_api_key = (get("PAGER_AMPLITUDE_API_KEY") or "").strip()
         self.amplitude_id_salt = (get("PAGER_AMPLITUDE_ID_SALT") or "").strip()
+        self.amplitude_secret_key = (get("PAGER_AMPLITUDE_SECRET_KEY") or "").strip()  # only `amplitude-forget` uses it
 
 
 # ------------------------------------------------------------ pure functions
@@ -14653,6 +14654,14 @@ class WebServer:
                         self.wfile.write(chunk)
 
             def _handle(self, method):
+                # the Cloudflare IP/country of this request for analytics, read by track() on THIS thread
+                tok = analytics.bind_request(self.client_address[0], self.headers)
+                try:
+                    return self._handle_request(method)
+                finally:
+                    analytics.unbind_request(tok)
+
+            def _handle_request(self, method):
                 self._new_token = None
                 self._via_init = False
                 self._body_read = method != "POST"
@@ -14901,6 +14910,30 @@ def relay_recent_duplicate(old, to):
     return found
 
 
+def amplitude_forget_main(cfg, argv, client=None, out=None):
+    """zidos_pager.py amplitude-forget TELEGRAM_ID...: ask Amplitude (EU User Privacy API) to delete these users.
+    Needs PAGER_AMPLITUDE=1, the key, the salt and PAGER_AMPLITUDE_SECRET_KEY. 0 = accepted, 1 = refused or not configured,
+    2 = bad arguments. Stop sending first (remove the id from TG_ALLOWED_USERS / revoke the device), or the profile returns."""
+    out = out or sys.stdout
+    ids = [a for a in argv if a]
+    if not ids or not all(re.fullmatch(r"-?\d{1,20}", a) for a in ids):
+        print("usage: zidos_pager.py amplitude-forget TELEGRAM_ID [TELEGRAM_ID ...]", file=out)
+        return 2
+    client = client or analytics.AmplitudeClient(
+        enabled=cfg.amplitude_enabled, api_key=cfg.amplitude_api_key, id_salt=cfg.amplitude_id_salt,
+        secret_key=cfg.amplitude_secret_key, opener=_NOREDIR_OPENER, log_fn=log, auto_start=False)
+    if not client.can_delete:
+        print("amplitude-forget: set PAGER_AMPLITUDE=1, PAGER_AMPLITUDE_API_KEY, PAGER_AMPLITUDE_ID_SALT and "
+              "PAGER_AMPLITUDE_SECRET_KEY", file=out)
+        return 1
+    failed = 0
+    for a in ids:
+        ok = client.delete_user(int(a))
+        failed += not ok
+        print("%s: %s" % (a, "deletion requested" if ok else "refused or failed"), file=out)
+    return 1 if failed else 0
+
+
 def relay_main(cfg, argv):
     """zidos_pager.py relay --to NAME FILE [--reply MID] [--force]: a message to the shared chat on the owner's behalf.
     zidos_pager.py relay --to NAME --edit MID FILE: editMessageText on that own relay message (no new message, mids
@@ -15029,10 +15062,13 @@ def main():
         return relay_main(cfg, sys.argv[2:])
     if sys.argv[1:2] == ["bots"]:
         return bots_main(cfg, sys.argv[2:])
+    if sys.argv[1:2] == ["amplitude-forget"]:
+        return amplitude_forget_main(cfg, sys.argv[2:])
     if sys.argv[1:]:  # 25.11: `--help` started a second console bot and the live one got 409 Conflict
         print("usage: zidos_pager.py  (no arguments: the bot)\n"
               "       zidos_pager.py relay --to NAME FILE [--reply MID] [--edit MID] [--force]\n"
-              "       zidos_pager.py bots ...", file=sys.stderr)
+              "       zidos_pager.py bots ...\n"
+              "       zidos_pager.py amplitude-forget TELEGRAM_ID ...", file=sys.stderr)
         return 2
     if not cfg.token:
         print(_t("Error: TG_BOT_TOKEN is not set (file ~/.config/zidos-pager/env or "
