@@ -19,10 +19,10 @@ Delivery details:
 
 ## IP address and country
 
-- Events carry an `ip` and a `country` (top-level Amplitude fields, never properties) **only** when the request reached Pager through the Cloudflare tunnel: the peer is loopback, `Cf-Ray` is present, `Cf-Connecting-Ip` is a single public address and `Cf-Ipcountry` is two capital letters other than `XX`/`T1`. `X-Forwarded-For` is never read; a duplicated header drops the whole context.
+- Web events carry an `ip` (top-level Amplitude field) and a `country` event property **only** when the request reached Pager through the Cloudflare tunnel: the peer is loopback, `Cf-Ray` is present, `Cf-Connecting-Ip` is a single public address and `Cf-Ipcountry` is two capital letters other than `XX`/`T1`. `country` travels only together with a valid IP (same rule as Trail). `X-Forwarded-For` is never read; a duplicated header drops the whole context. Callers cannot pass either value: `ip` and `country` are set by the client from the trusted context alone, so `country` is not in `ALLOWED_PROPS`.
 - The context is bound in the HTTP handler and read in `AmplitudeClient.track()` on the calling thread, before the event goes to the sender thread.
-- Events from the Telegram bot, the setup wizard and any request that did not come through Cloudflare carry neither field, and Pager never sends `$remote`, so Amplitude does not geolocate the server's own address.
-- Amplitude derives the country from the IP it receives; to keep only the country, ask Amplitude support to drop IP addresses after ingestion.
+- Events from the Telegram bot, the setup wizard and any request that did not come through Cloudflare carry neither value, and Pager never sends `$remote`, so Amplitude does not geolocate the server's own address.
+- Amplitude resolves the approximate location from the IP it receives (the `country` property is Cloudflare's, sent next to it). To keep no IP at rest, ask Amplitude support to drop IP addresses after ingestion.
 
 ## Deleting a user
 
@@ -59,7 +59,7 @@ Naming convention: `pager_<object>_<action>`. Every event listed below matches `
 
 All property keys are restricted to `analytics.ALLOWED_PROPS`, and every value is validated before enqueuing:
 
-- `platform` (`str`): `"web"`, `"ios"`, `"android"`, `"server"` (unknown → `"other"`; set on every event, `"server"` when the caller gives none: Telegram bot and wizard are `server`, PWA, Mini App and webapp are `web`)
+- `platform` (`str`): `"web"`, `"ios"`, `"android"`, `"server"` (unknown → `"other"`; set on every event; Pager sends everything from its server process, so it is `"server"`, the client is in `surface`)
 - `source` (`str`): `"app"`, `"landing"`, `"email"`, `"bot"` (unknown → `"other"`; set on every event, `"bot"` for Telegram, `"app"` otherwise)
 - `surface` (`str`): `"wizard"`, `"telegram"`, `"pwa"`, `"miniapp"`, `"webapp"` (unknown → `"other"`; where inside Pager the event came from)
 - `locale` (`str`): `"en"`, `"ru"` (validated against `^[a-z]{2}(-[A-Z]{2})?$`)

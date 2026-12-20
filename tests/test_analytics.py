@@ -859,10 +859,11 @@ class TestBotAnalyticsIntegration(unittest.TestCase):
             ep = e["event_properties"]
             self.assertIn(ep["platform"], {"web", "ios", "android", "server"})
             self.assertIn(ep["source"], {"app", "landing", "email", "bot"})
-            self.assertEqual((ep["platform"], ep["source"]) == ("server", "bot"), ep["surface"] == "telegram")
+            self.assertEqual(ep["platform"], "server")
+            self.assertEqual(ep["source"] == "bot", ep["surface"] == "telegram")
             self.assertNotIn("ip", e["event_properties"])
             self.assertNotIn("ip", e)  # no request: telegram and in-process calls carry no IP
-            self.assertNotIn("country", e)
+            self.assertNotIn("country", ep)
         self.assertEqual(types_and_platforms, [
             ("pager_user_started", "telegram"),
             ("pager_user_started", "pwa"),
@@ -962,8 +963,8 @@ class TestOwnerStandards(unittest.TestCase):
     def test_surface_maps_to_platform_and_source_on_every_event(self):
         opener = _RecordingOpener()
         client = self._client(opener)
-        want = {"wizard": ("server", "app"), "telegram": ("server", "bot"), "pwa": ("web", "app"),
-                "miniapp": ("web", "app"), "webapp": ("web", "app")}
+        want = {"wizard": ("server", "app"), "telegram": ("server", "bot"), "pwa": ("server", "app"),
+                "miniapp": ("server", "app"), "webapp": ("server", "app")}
         for surface in want:
             client.track("pager_user_started", 1, {"platform": surface})
         client.track("pager_user_started", 1, {})  # no platform at all
@@ -978,6 +979,13 @@ class TestOwnerStandards(unittest.TestCase):
 
     def test_ip_and_country_cannot_be_passed_as_properties(self):
         self.assertEqual(analytics.sanitize_properties({"ip": "8.8.8.8", "country": "RS", "$ip": "8.8.8.8"}), {})
+        opener = _RecordingOpener()
+        client = self._client(opener)
+        client.track("pager_user_started", 1, {"platform": "pwa", "country": "RS", "ip": "8.8.8.8"})
+        client.flush()
+        ev = opener.calls[0]["payload"]["events"][0]
+        self.assertNotIn("ip", ev)
+        self.assertNotIn("country", ev["event_properties"])
 
     # -- request context trust rules
     def test_request_context_trust_rules(self):
@@ -998,17 +1006,18 @@ class TestOwnerStandards(unittest.TestCase):
         # XFF next to valid CF headers is ignored, not trusted: ip is still the CF one
         self.assertEqual(analytics.request_context("127.0.0.1", bad[3][1]), {"ip": "8.8.8.8", "country": "RS"})
         self.assertIsNone(analytics.request_context(*bad[4]))
-        # a private / loopback / garbage address is dropped but the country survives
+        # a private / loopback / garbage address drops the whole context (country only travels with a valid IP, like Trail)
         for ip in ("10.0.0.5", "127.0.0.1", "192.168.1.1", "fe80::1", "not-an-ip", "8.8.8.8\nx", ""):
-            self.assertEqual(analytics.request_context("127.0.0.1", _Hdrs(
-                cf_connecting_ip=ip, cf_ipcountry="RS", cf_ray="x")), {"country": "RS"}, ip)
+            self.assertIsNone(analytics.request_context("127.0.0.1", _Hdrs(
+                cf_connecting_ip=ip, cf_ipcountry="RS", cf_ray="x")), ip)
         # country: two capital letters, not the unknown/Tor markers
         for c in ("XX", "T1", "rs", "RSX", "R", "", "R1", "1R", "R\n"):
             self.assertEqual(analytics.request_context("127.0.0.1", _Hdrs(
                 cf_connecting_ip="8.8.8.8", cf_ipcountry=c, cf_ray="x")), {"ip": "8.8.8.8"}, c)
         self.assertIsNone(analytics.request_context("127.0.0.1", _Hdrs(cf_ray="x", cf_ipcountry="XX")))
+        self.assertIsNone(analytics.request_context("127.0.0.1", _Hdrs(cf_ray="x", cf_ipcountry="RS")))  # no IP: no country
 
-    def test_track_attaches_ip_and_country_top_level_only_when_bound(self):
+    def test_track_attaches_ip_top_level_and_country_property_only_when_bound(self):
         opener = _RecordingOpener()
         client = self._client(opener)
         client.track("pager_user_started", 1, {"platform": "pwa"})  # nothing bound
@@ -1022,10 +1031,10 @@ class TestOwnerStandards(unittest.TestCase):
         a, b, c = opener.calls[0]["payload"]["events"]
         for e in (a, c):
             self.assertNotIn("ip", e)
-            self.assertNotIn("country", e)
-        self.assertEqual((b["ip"], b["country"]), ("8.8.8.8", "RS"))
+            self.assertNotIn("country", e["event_properties"])
+        self.assertEqual((b["ip"], b["event_properties"]["country"]), ("8.8.8.8", "RS"))
         self.assertNotIn("ip", b["event_properties"])
-        self.assertNotIn("country", b["event_properties"])
+        self.assertNotIn("country", b)
 
     def test_context_is_captured_in_the_calling_thread_not_the_sender(self):
         """Trail bug: the context was read in the pool thread and lost. Flush from another thread, after unbind."""
@@ -1039,7 +1048,7 @@ class TestOwnerStandards(unittest.TestCase):
         t.start()
         t.join(5)
         ev = opener.calls[0]["payload"]["events"][0]
-        self.assertEqual((ev["ip"], ev["country"]), ("8.8.4.4", "DE"))
+        self.assertEqual((ev["ip"], ev["event_properties"]["country"]), ("8.8.4.4", "DE"))
 
     # -- real HTTP handler, real threads (the _make_bot fixture spawns synchronously: it cannot see this class of bug)
     def test_real_http_login_carries_cloudflare_ip_country_and_ignores_forged_headers(self):
@@ -1074,10 +1083,10 @@ class TestOwnerStandards(unittest.TestCase):
         bot.analytics.flush()
         evs = [e for call in opener.calls for e in call["payload"]["events"] if e["event_type"] == "pager_user_started"]
         self.assertEqual(len(evs), 2, evs)
-        self.assertEqual((evs[0]["ip"], evs[0]["country"]), ("8.8.8.8", "RS"))
-        self.assertEqual((evs[0]["event_properties"]["platform"], evs[0]["event_properties"]["source"]), ("web", "app"))
+        self.assertEqual((evs[0]["ip"], evs[0]["event_properties"]["country"]), ("8.8.8.8", "RS"))
+        self.assertEqual((evs[0]["event_properties"]["platform"], evs[0]["event_properties"]["source"]), ("server", "app"))
         self.assertNotIn("ip", evs[1])
-        self.assertNotIn("country", evs[1])
+        self.assertNotIn("country", evs[1]["event_properties"])
         self.assertNotIn("1.2.3.4", json.dumps(opener.calls))
 
     # -- deletion (User Privacy API, EU)

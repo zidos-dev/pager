@@ -88,14 +88,14 @@ ALLOWED_PROPS = frozenset({
 
 PLATFORMS = frozenset({"web", "ios", "android", "server"})
 SOURCES = frozenset({"app", "landing", "email", "bot"})
-# where the event came from (kept as `surface`) -> the owner-standard (platform, source). Telegram is the bot talking from
-# the server; the PWA, the Telegram mini-app and the webapp are web clients; the wizard runs in-process.
+# where the event came from (kept as `surface`) -> the owner-standard (platform, source). Pager sends every event from
+# its server process, so platform is always "server"; the client is in `surface`. Telegram is the bot.
 SURFACES = {
     "wizard": ("server", "app"),
     "telegram": ("server", "bot"),
-    "pwa": ("web", "app"),
-    "miniapp": ("web", "app"),
-    "webapp": ("web", "app"),
+    "pwa": ("server", "app"),
+    "miniapp": ("server", "app"),
+    "webapp": ("server", "app"),
 }
 
 ENUM_PROPS = {
@@ -185,11 +185,12 @@ _REQUEST = contextvars.ContextVar("pager_amplitude_request", default=None)
 
 
 def request_context(peer, headers):
-    """{"ip", "country"} of the end user, ONLY for a request that came through the Cloudflare tunnel.
+    """{"ip", "country"} of the end user, ONLY for a request that came through the Cloudflare tunnel (country is an
+    event property, ip a top-level field; the country travels only with a valid IP, as in Trail).
 
     The tunnel connects from loopback, so Cf-Connecting-Ip / Cf-Ipcountry are believed only from a loopback peer that also
     carries Cf-Ray (every Cloudflare request has it). X-Forwarded-For is never read. Duplicated headers are a forgery.
-    A non-public address is dropped, the country must be two capitals and not XX/T1. -> dict or None."""
+    A non-public or missing address drops the whole context, the country must be two capitals and not XX/T1. -> dict or None."""
     try:
         if peer not in ("127.0.0.1", "::1") or not headers.get("Cf-Ray"):
             return None
@@ -197,12 +198,12 @@ def request_context(peer, headers):
         ips, countries = headers.get_all("Cf-Connecting-Ip") or [], headers.get_all("Cf-Ipcountry") or []
         if len(ips) > 1:
             return None
-        if ips:
-            try:
-                if ipaddress.ip_address(ips[0].strip()).is_global:
-                    ctx["ip"] = ips[0].strip()
-            except ValueError:
-                pass
+        try:
+            if not ips or not ipaddress.ip_address(ips[0].strip()).is_global:
+                return None
+        except ValueError:
+            return None
+        ctx["ip"] = ips[0].strip()
         if len(countries) == 1 and _COUNTRY_RE.fullmatch(countries[0]) and countries[0] not in _NO_COUNTRY:
             ctx["country"] = countries[0]
         return ctx or None
@@ -385,10 +386,11 @@ class AmplitudeClient:
                 "time": int(self._clock() * 1000),
                 "insert_id": secrets.token_hex(16),
             }
+            if ctx and ctx.get("ip"):
+                event["ip"] = ctx["ip"]  # top-level field, never a caller-supplied property
+                if ctx.get("country"):
+                    clean_props["country"] = ctx["country"]  # trusted source only: not in ALLOWED_PROPS
             event["event_properties"] = clean_props
-            for k in ("ip", "country"):  # top-level fields, never properties
-                if ctx and ctx.get(k):
-                    event[k] = ctx[k]
             with self._lock:
                 if len(self._queue) >= self.max_queue_size:
                     self.dropped += 1
