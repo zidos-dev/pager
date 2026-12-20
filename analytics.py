@@ -4,6 +4,7 @@ Standard library only. Events are sent ONLY when all three env vars are set:
   PAGER_AMPLITUDE=1
   PAGER_AMPLITUDE_API_KEY=<project api key>
   PAGER_AMPLITUDE_ID_SALT=<hmac salt>
+Optional: PAGER_AMPLITUDE_SECRET_KEY (only for `zidos_pager.py amplitude-forget`, the EU User Privacy API deletion).
 
 All user IDs are HMAC-SHA256 hashed with PAGER_AMPLITUDE_ID_SALT before leaving
 the process. Only explicit allowlisted event names and property keys are kept.
@@ -12,7 +13,9 @@ blocks or breaks the main bot/webapp request path.
 """
 from collections import deque
 import hashlib
+import contextvars
 import hmac
+import ipaddress
 import json
 import math
 import os
@@ -23,6 +26,7 @@ import socket
 import sys
 import threading
 import time
+import base64
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -30,6 +34,10 @@ import urllib.request
 AMPLITUDE_ENDPOINT = "https://api.eu.amplitude.com/2/httpapi"
 ALLOWED_HOST = "api.eu.amplitude.com"
 ALLOWED_PATH = "/2/httpapi"
+DELETE_ENDPOINT = "https://analytics.eu.amplitude.com/api/2/deletions/users"
+# kind -> (host, path): the User Privacy API lives on another host than ingest, each with its own exact allowlist entry
+_ENDPOINTS = {"ingest": (ALLOWED_HOST, ALLOWED_PATH), "delete": ("analytics.eu.amplitude.com", "/api/2/deletions/users")}
+DELETE_TIMEOUT_SECONDS = 10.0
 
 MAX_QUEUE_SIZE = 1000
 MAX_BATCH_SIZE = 50
@@ -61,6 +69,8 @@ ALLOWED_EVENTS = frozenset({
 
 ALLOWED_PROPS = frozenset({
     "platform",
+    "source",
+    "surface",
     "locale",
     "role",
     "engine",
@@ -76,8 +86,22 @@ ALLOWED_PROPS = frozenset({
     "count",
 })
 
+PLATFORMS = frozenset({"web", "ios", "android", "server"})
+SOURCES = frozenset({"app", "landing", "email", "bot"})
+# where the event came from (kept as `surface`) -> the owner-standard (platform, source). Pager sends every event from
+# its server process, so platform is always "server"; the client is in `surface`. Telegram is the bot.
+SURFACES = {
+    "wizard": ("server", "app"),
+    "telegram": ("server", "bot"),
+    "pwa": ("server", "app"),
+    "miniapp": ("server", "app"),
+    "webapp": ("server", "app"),
+}
+
 ENUM_PROPS = {
-    "platform": frozenset({"wizard", "telegram", "pwa", "miniapp", "webapp"}),
+    "platform": PLATFORMS,
+    "source": SOURCES,
+    "surface": frozenset(SURFACES),
     "role": frozenset({"console", "responder"}),
     "engine": frozenset({"claude", "sdk", "codex", "local", "groq", "openai", "stt"}),
     "decision": frozenset({"allow", "deny", "always", "everywhere", "decided"}),
@@ -108,8 +132,10 @@ def _default_log(msg):
     print(msg, file=sys.stderr, flush=True)
 
 
-def validate_endpoint(url):
-    """Verify URL matches exact https://api.eu.amplitude.com/2/httpapi allowlist."""
+def validate_endpoint(url, kind="ingest"):
+    """Verify URL matches the exact EU allowlist entry: ingest https://api.eu.amplitude.com/2/httpapi,
+    delete https://analytics.eu.amplitude.com/api/2/deletions/users."""
+    allowed_host, allowed_path = _ENDPOINTS[kind]
     if not isinstance(url, str) or not url or len(url) > 256:
         return False
     try:
@@ -124,12 +150,12 @@ def validate_endpoint(url):
     if port not in (None, 443):
         return False
     host = (parts.hostname or "").lower()
-    if host != ALLOWED_HOST:
+    if host != allowed_host:
         return False
     if parts.query or parts.fragment:
         return False
     norm_path = posixpath.normpath(parts.path or "")
-    if norm_path != ALLOWED_PATH or parts.path != ALLOWED_PATH:
+    if norm_path != allowed_path or parts.path != allowed_path:
         return False
     return True
 
@@ -151,6 +177,64 @@ def scrub_environ(environ=None):
     env = os.environ if environ is None else environ
     for k in [key for key in list(env) if key.startswith("PAGER_AMPLITUDE")]:
         env.pop(k, None)
+
+
+_COUNTRY_RE = re.compile(r"[A-Z]{2}")
+_NO_COUNTRY = frozenset({"XX", "T1"})  # Cloudflare: unknown / Tor
+_REQUEST = contextvars.ContextVar("pager_amplitude_request", default=None)
+
+
+def request_context(peer, headers):
+    """{"ip", "country"} of the end user, ONLY for a request that came through the Cloudflare tunnel (country is an
+    event property, ip a top-level field; the country travels only with a valid IP, as in Trail).
+
+    The tunnel connects from loopback, so Cf-Connecting-Ip / Cf-Ipcountry are believed only from a loopback peer that also
+    carries Cf-Ray (every Cloudflare request has it). X-Forwarded-For is never read. Duplicated headers are a forgery.
+    A non-public or missing address drops the whole context, the country must be two capitals and not XX/T1. -> dict or None."""
+    try:
+        if peer not in ("127.0.0.1", "::1") or not headers.get("Cf-Ray"):
+            return None
+        ctx = {}
+        ips, countries = headers.get_all("Cf-Connecting-Ip") or [], headers.get_all("Cf-Ipcountry") or []
+        if len(ips) > 1:
+            return None
+        try:
+            if not ips or not ipaddress.ip_address(ips[0].strip()).is_global:
+                return None
+        except ValueError:
+            return None
+        ctx["ip"] = ips[0].strip()
+        if len(countries) == 1 and _COUNTRY_RE.fullmatch(countries[0]) and countries[0] not in _NO_COUNTRY:
+            ctx["country"] = countries[0]
+        return ctx or None
+    except Exception:
+        return None
+
+
+def bind_request(peer, headers):
+    """Bind the request context for the current thread (read in track() on the calling thread). -> token for unbind."""
+    return _REQUEST.set(request_context(peer, headers))
+
+
+def unbind_request(token):
+    try:
+        _REQUEST.reset(token)
+    except (ValueError, TypeError):
+        _REQUEST.set(None)
+
+
+def _with_standard_platform(props):
+    """Every event carries platform (web|ios|android|server) and source (app|landing|email|bot). Call sites pass the old
+    surface name as `platform`; it moves to `surface`. Unknown or missing -> server/app."""
+    if not isinstance(props, dict):
+        return props
+    out = dict(props)
+    raw = out.get("platform")
+    if isinstance(raw, str) and raw[:MAX_RAW_PROP_LEN] in SURFACES:
+        out["surface"] = raw[:MAX_RAW_PROP_LEN]
+        out["platform"], default_source = SURFACES[out["surface"]]
+        out.setdefault("source", default_source)
+    return out
 
 
 def sanitize_enum_value(key, value):
@@ -220,10 +304,12 @@ class AmplitudeClient:
         retry_delay=RETRY_DELAY_SECONDS,
         max_retries=MAX_RETRIES,
         auto_start=True,
+        secret_key="",
     ):
         self._enabled_flag = bool(enabled)
         self._api_key = api_key.strip() if isinstance(api_key, str) else ""
         self._id_salt = id_salt.strip() if isinstance(id_salt, str) else ""
+        self._secret_key = secret_key.strip() if isinstance(secret_key, str) else ""
         self._endpoint = AMPLITUDE_ENDPOINT
         self._opener = opener if opener is not None else _DEFAULT_OPENER
         self._log = log_fn if log_fn is not None else _default_log
@@ -253,12 +339,17 @@ class AmplitudeClient:
             enabled=(env.get("PAGER_AMPLITUDE") or "").strip() == "1",
             api_key=(env.get("PAGER_AMPLITUDE_API_KEY") or "").strip(),
             id_salt=(env.get("PAGER_AMPLITUDE_ID_SALT") or "").strip(),
+            secret_key=(env.get("PAGER_AMPLITUDE_SECRET_KEY") or "").strip(),
             **kwargs,
         )
 
     @property
     def enabled(self):
         return bool(self._enabled_flag and self._api_key and self._id_salt)
+
+    @property
+    def can_delete(self):
+        return bool(self.enabled and self._secret_key)
 
     def _ensure_worker_locked(self):
         if self._worker is None and not self._stop.is_set():
@@ -283,15 +374,23 @@ class AmplitudeClient:
             user_id = hash_user_id(self._id_salt, raw_user_id)
             if not user_id:
                 return False
-            clean_props = sanitize_properties(properties)
+            clean_props = sanitize_properties(_with_standard_platform(properties))
+            if clean_props.get("platform") not in PLATFORMS:
+                clean_props["platform"] = "server"
+            if clean_props.get("source") not in SOURCES:
+                clean_props["source"] = "app"
+            ctx = _REQUEST.get()  # read HERE, in the calling thread: the sender thread has no request
             event = {
                 "user_id": user_id,
                 "event_type": event_type,
                 "time": int(self._clock() * 1000),
                 "insert_id": secrets.token_hex(16),
             }
-            if clean_props:
-                event["event_properties"] = clean_props
+            if ctx and ctx.get("ip"):
+                event["ip"] = ctx["ip"]  # top-level field, never a caller-supplied property
+                if ctx.get("country"):
+                    clean_props["country"] = ctx["country"]  # trusted source only: not in ALLOWED_PROPS
+            event["event_properties"] = clean_props
             with self._lock:
                 if len(self._queue) >= self.max_queue_size:
                     self.dropped += 1
@@ -304,6 +403,31 @@ class AmplitudeClient:
             return True
         except Exception:
             self._safe_log("analytics: track error")
+            return False
+
+    def delete_user(self, raw_user_id):
+        """Ask the Amplitude EU User Privacy API to delete this user (by pseudonym). Never raises; True when accepted."""
+        try:
+            if not self.can_delete or not validate_endpoint(DELETE_ENDPOINT, kind="delete"):
+                return False
+            uid = hash_user_id(self._id_salt, raw_user_id)
+            if not uid:
+                return False
+            body = json.dumps({"user_ids": [uid], "requester": "zidos-pager-forget", "ignore_invalid_id": "True"},
+                              separators=(",", ":")).encode("utf-8")
+            basic = base64.b64encode(("%s:%s" % (self._api_key, self._secret_key)).encode("utf-8")).decode("ascii")
+            req = urllib.request.Request(
+                DELETE_ENDPOINT, data=body, method="POST",
+                headers={"Content-Type": "application/json", "Authorization": "Basic " + basic})
+            with self._opener.open(req, timeout=DELETE_TIMEOUT_SECONDS) as resp:
+                status = int(getattr(resp, "status", None) or resp.getcode() or 0)
+                resp.read(MAX_RESPONSE_BYTES)
+            return 200 <= status < 300
+        except urllib.error.HTTPError as e:
+            self._safe_log("analytics: deletion refused (HTTP %d)" % int(getattr(e, "code", 0) or 0))
+            return False
+        except Exception as e:
+            self._safe_log("analytics: deletion failed (%s)" % type(e).__name__)
             return False
 
     def _pop_batch(self):

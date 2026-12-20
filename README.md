@@ -227,7 +227,7 @@ What the project does about it:
   allowlist, a push-service host allowlist (no SSRF), signed links hidden from logs, `~/tg-inbox` cleaned after 30 days.
 - **Logs and Telegram.** Logs never contain message texts, tokens or `initData`. Note that bot messages pass through
   Telegram's servers.
-- **Telemetry is off by default.** Optional server-side Amplitude events (wizard install steps, session/message/permission/file/voice actions, errors and repeat visits with an HMAC-SHA256 user ID and non-PII properties; see [tracking plan](docs/analytics/tracking-plan.md)) are sent only if `PAGER_AMPLITUDE=1`, `PAGER_AMPLITUDE_API_KEY` and `PAGER_AMPLITUDE_ID_SALT` are set; leave `PAGER_AMPLITUDE` unset or `0` to keep telemetry off. Keep the API key and salt only in Pager's env file, never in the systemd or shell environment.
+- **Telemetry is off by default.** Optional server-side Amplitude events (wizard install steps, session/message/permission/file/voice actions, errors and repeat visits with an HMAC-SHA256 user ID and non-PII properties, plus the IP address and country of web events that arrive through Cloudflare (see Telemetry below); see [tracking plan](docs/analytics/tracking-plan.md)) are sent only if `PAGER_AMPLITUDE=1`, `PAGER_AMPLITUDE_API_KEY` and `PAGER_AMPLITUDE_ID_SALT` are set; leave `PAGER_AMPLITUDE` unset or `0` to keep telemetry off. Keep the API key and salt only in Pager's env file, never in the systemd or shell environment.
 
 What it cannot protect you from: **prompt injection** (a session reading untrusted web pages/mail can be steered by
 them — consider running sessions under a dedicated user or container), a stolen phone with an unlocked app, and a
@@ -236,7 +236,7 @@ can. `CC_WEBAPP_DEV=1` disables authentication for local requests — never use 
 
 ## Telemetry
 
-Pager does not send telemetry unless you turn it on. When it is on, Pager sends a small set of server-side events to Amplitude's EU endpoint (`api.eu.amplitude.com`). The browser and the Mini App send nothing.
+Pager does not send telemetry unless you turn it on. When it is on, Pager sends a small set of server-side events to Amplitude's EU endpoint (`api.eu.amplitude.com`). The browser and the Mini App load no analytics script and send nothing themselves.
 
 To turn it on, add three lines to Pager's env file and restart Pager:
 
@@ -252,9 +252,13 @@ To turn it off, delete `PAGER_AMPLITUDE` or set it to `0`, then restart. Without
 
 Events: `pager_wizard_completed`, `pager_wizard_failed`, `pager_install_started`, `pager_install_completed`, `pager_install_failed`, `pager_user_started`, `pager_user_returned`, `pager_user_activated`, `pager_session_started`, `pager_message_sent`, `pager_permission_decided`, `pager_file_uploaded`, `pager_voice_transcribed`, `pager_action_failed`.
 
-Properties: `platform`, `role`, `engine`, `decision`, `step`, `mode`, `os`, `provider`, `update`, `action`, `error`, `count`, `is_first`, `locale`. Pager drops any other property. Each value is checked against a fixed list or pattern before sending. A value that doesn't match becomes `other`. That happens, for example, when a provider name typed in the wizard isn't on the list or when an error string looks like a path. `error` keeps only short error codes, `count` only non-negative integers, `locale` only codes like `en` or `ru-RU`.
+Properties: `platform` (always `server`), `source` (`app` or `bot`), `surface` (`telegram`, `pwa`, `miniapp`, `webapp`, `wizard`), `role`, `engine`, `decision`, `step`, `mode`, `os`, `provider`, `update`, `action`, `error`, `count`, `is_first`, `locale`. Pager drops any other property. Each value is checked against a fixed list or pattern before sending. A value that doesn't match becomes `other`. That happens, for example, when a provider name typed in the wizard isn't on the list or when an error string looks like a path. `error` keeps only short error codes, `count` only non-negative integers, `locale` only codes like `en` or `ru-RU`.
 
 The user ID is an HMAC-SHA256 of the Telegram user ID with your salt, so Amplitude never sees the real ID. Message texts, file names, paths, tokens and prompts are never sent. The full list of values is in the [tracking plan](docs/analytics/tracking-plan.md).
+
+IP address and country: when a request reaches Pager through Cloudflare, the web events it causes (PWA, Mini App, webapp) also carry the visitor's IP address and a `country` property, taken from Cloudflare's `CF-Connecting-IP` and `CF-IPCountry` headers. Amplitude turns the IP into an approximate location. Events from the Telegram bot and the setup wizard carry neither, and neither do events from requests that did not come through Cloudflare. Pager never reads `X-Forwarded-For`. The IP and `country` are added separately from the properties listed above; calling code cannot set them.
+
+To erase one person's events, first remove them from `TG_ALLOWED_USERS` (or revoke their device), otherwise new events recreate the profile. Then run `PAGER_AMPLITUDE_SECRET_KEY=<key> python3 zidos_pager.py amplitude-forget <their Telegram ID>`; the key is set for that command only. It sends Amplitude's EU API a request to delete the user.
 
 ## Limitations
 

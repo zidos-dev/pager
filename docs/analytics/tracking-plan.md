@@ -15,6 +15,18 @@ Delivery details:
 - No browser SDK and no session replay in Pager (server-side only).
 - Child Claude Code / SDK processes spawned by `sdk_runner.py` have all `PAGER_AMPLITUDE*` environment variables scrubbed.
 - Instance-level opt-out: leave `PAGER_AMPLITUDE` unset or set `PAGER_AMPLITUDE=0` in `~/.config/zidos-pager/env`. (Pager has no per-user telemetry toggle in bot/webapp UI settings.)
+- Project: one EU Amplitude project for Pager (your own, on a self-host). No UTM and no browser SDK: Pager has no acquisition page, the landing site is tracked separately.
+
+## IP address and country
+
+- Web events carry an `ip` (top-level Amplitude field) and a `country` event property **only** when the request reached Pager through the Cloudflare tunnel: the peer is loopback, `Cf-Ray` is present, `Cf-Connecting-Ip` is a single public address and `Cf-Ipcountry` is two capital letters other than `XX`/`T1`. `country` travels only together with a valid IP (same rule as Trail). `X-Forwarded-For` is never read; a duplicated header drops the whole context. Callers cannot pass either value: `ip` and `country` are set by the client from the trusted context alone, so `country` is not in `ALLOWED_PROPS`.
+- The context is bound in the HTTP handler and read in `AmplitudeClient.track()` on the calling thread, before the event goes to the sender thread.
+- Events from the Telegram bot, the setup wizard and any request that did not come through Cloudflare carry neither value, and Pager never sends `$remote`, so Amplitude does not geolocate the server's own address.
+- Amplitude resolves the approximate location from the IP it receives (the `country` property is Cloudflare's, sent next to it). To keep no IP at rest, ask Amplitude support to drop IP addresses after ingestion.
+
+## Deleting a user
+
+`zidos_pager.py amplitude-forget TELEGRAM_ID ...` posts the HMAC pseudonym to the EU User Privacy API (`https://analytics.eu.amplitude.com/api/2/deletions/users`, Basic auth with the API key and `PAGER_AMPLITUDE_SECRET_KEY`). Exit code 0 means Amplitude accepted the request, 1 refused or not configured, 2 bad arguments. Remove the user from `TG_ALLOWED_USERS` (or revoke the device) first, otherwise new events recreate the profile. Do not keep the secret key in the service's env file; pass it only for this command.
 
 ## Identity & Privacy (What We Never Send)
 
@@ -47,7 +59,9 @@ Naming convention: `pager_<object>_<action>`. Every event listed below matches `
 
 All property keys are restricted to `analytics.ALLOWED_PROPS`, and every value is validated before enqueuing:
 
-- `platform` (`str`): `"wizard"`, `"telegram"`, `"pwa"`, `"miniapp"`, `"webapp"` (unknown → `"other"`)
+- `platform` (`str`): `"web"`, `"ios"`, `"android"`, `"server"` (unknown → `"other"`; set on every event; Pager sends everything from its server process, so it is `"server"`, the client is in `surface`)
+- `source` (`str`): `"app"`, `"landing"`, `"email"`, `"bot"` (unknown → `"other"`; set on every event, `"bot"` for Telegram, `"app"` otherwise)
+- `surface` (`str`): `"wizard"`, `"telegram"`, `"pwa"`, `"miniapp"`, `"webapp"` (unknown → `"other"`; where inside Pager the event came from)
 - `locale` (`str`): `"en"`, `"ru"` (validated against `^[a-z]{2}(-[A-Z]{2})?$`)
 - `role` (`str`): `"console"`, `"responder"` (unknown → `"other"`)
 - `engine` (`str`): `"claude"`, `"sdk"`, `"codex"`, `"local"`, `"groq"`, `"openai"`, `"stt"` (unknown → `"other"`)
